@@ -684,11 +684,29 @@ class _EpisodeSectionState extends State<_EpisodeSection> {
 
   bool _expanded = false;
 
+  /// 首集按钮的焦点节点。
+  ///
+  /// 切季之后列表是新渲染出来的子树，遥控器焦点仍留在上面那排季 chip 上，
+  /// 方向键下不去（新列表首帧还没参与遍历）。这里在切季后把焦点直接交给
+  /// 新列表的第一集，用户按 OK 就能接着选。
+  final FocusNode _firstEpisodeFocus = FocusNode(debugLabel: 'episode.first');
+
+  @override
+  void dispose() {
+    _firstEpisodeFocus.dispose();
+    super.dispose();
+  }
+
   @override
   void didUpdateWidget(covariant _EpisodeSection oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.selectedSeasonIndex != widget.selectedSeasonIndex) {
       _expanded = false; // 换季回到折叠态，避免一进来就铺满几百个按钮
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _playableAt(0)) {
+          _firstEpisodeFocus.requestFocus();
+        }
+      });
     }
   }
 
@@ -746,6 +764,7 @@ class _EpisodeSectionState extends State<_EpisodeSection> {
                   number: index + 1,
                   selected: index + 1 == widget.selectedEpisode,
                   enabled: _playableAt(index),
+                  focusNode: index == 0 ? _firstEpisodeFocus : null,
                   onTap: () {
                     if (!_playableAt(index)) {
                       ScaffoldMessenger.of(context)
@@ -793,7 +812,11 @@ class _EpisodeChip extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.enabled = true,
+    this.focusNode,
   });
+
+  /// 仅首集传入：切季后用来把遥控器焦点接进新列表。
+  final FocusNode? focusNode;
 
   final int number;
   final bool selected;
@@ -815,6 +838,7 @@ class _EpisodeChip extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
+        focusNode: focusNode,
         child: SizedBox(
           width: 44,
           height: 44,
