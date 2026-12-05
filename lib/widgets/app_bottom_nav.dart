@@ -16,10 +16,22 @@ class AppNavEntry {
 }
 
 class AppBottomNav extends StatelessWidget {
-  const AppBottomNav({super.key, required this.index, required this.onChanged});
+  const AppBottomNav({
+    super.key,
+    required this.index,
+    required this.onChanged,
+    this.focusNodes,
+    this.onNavFocusChange,
+  });
 
   final int index;
   final ValueChanged<int> onChanged;
+
+  /// 外部持有的焦点节点（TV 端「返回」要把焦点收回导航时用）。
+  final List<FocusNode>? focusNodes;
+
+  /// 导航条目获得/失去焦点时回调，供外层判断「焦点是否已在导航上」。
+  final ValueChanged<bool>? onNavFocusChange;
 
   static const List<AppNavEntry> entries = <AppNavEntry>[
     AppNavEntry(
@@ -69,6 +81,8 @@ class AppBottomNav extends StatelessWidget {
                     entry: entries[i],
                     selected: i == index,
                     onTap: () => onChanged(i),
+                    focusNode: focusNodes?[i],
+                    onFocusChange: onNavFocusChange,
                   ),
                 ),
             ],
@@ -81,10 +95,18 @@ class AppBottomNav extends StatelessWidget {
 
 /// 桌面宽窗布局用的左侧导航栏（条目与 [AppBottomNav] 完全同源）。
 class AppSideNav extends StatelessWidget {
-  const AppSideNav({super.key, required this.index, required this.onChanged});
+  const AppSideNav({
+    super.key,
+    required this.index,
+    required this.onChanged,
+    this.focusNodes,
+    this.onNavFocusChange,
+  });
 
   final int index;
   final ValueChanged<int> onChanged;
+  final List<FocusNode>? focusNodes;
+  final ValueChanged<bool>? onNavFocusChange;
 
   @override
   Widget build(BuildContext context) {
@@ -113,6 +135,8 @@ class AppSideNav extends StatelessWidget {
                   entry: AppBottomNav.entries[i],
                   selected: i == index,
                   onTap: () => onChanged(i),
+                  focusNode: focusNodes?[i],
+                  onFocusChange: onNavFocusChange,
                 ),
             ],
           ),
@@ -127,7 +151,12 @@ class _SideNavItem extends StatelessWidget {
     required this.entry,
     required this.selected,
     required this.onTap,
+    this.focusNode,
+    this.onFocusChange,
   });
+
+  final FocusNode? focusNode;
+  final ValueChanged<bool>? onFocusChange;
 
   final AppNavEntry entry;
   final bool selected;
@@ -146,6 +175,8 @@ class _SideNavItem extends StatelessWidget {
       label: entry.label,
       child: InkWell(
         onTap: onTap,
+        focusNode: focusNode,
+        onFocusChange: onFocusChange,
         borderRadius: BorderRadius.circular(12),
         child: Container(
           height: 54,
@@ -185,7 +216,12 @@ class _NavItem extends StatelessWidget {
     required this.entry,
     required this.selected,
     required this.onTap,
+    this.focusNode,
+    this.onFocusChange,
   });
+
+  final FocusNode? focusNode;
+  final ValueChanged<bool>? onFocusChange;
 
   final AppNavEntry entry;
   final bool selected;
@@ -204,6 +240,8 @@ class _NavItem extends StatelessWidget {
       label: entry.label,
       child: InkWell(
         onTap: onTap,
+        focusNode: focusNode,
+        onFocusChange: onFocusChange,
         borderRadius: BorderRadius.circular(12),
         child: SizedBox(
           height: 48,

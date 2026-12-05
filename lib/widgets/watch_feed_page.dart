@@ -19,6 +19,7 @@ class WatchFeedPage extends StatelessWidget {
     required this.isLast,
     required this.onTogglePlay,
     required this.onOpenFull,
+    this.actionFocusNode,
   });
 
   final Drama drama;
@@ -33,6 +34,10 @@ class WatchFeedPage extends StatelessWidget {
   final bool isLast;
   final VoidCallback onTogglePlay;
   final VoidCallback onOpenFull;
+
+  /// 「看全集」按钮的焦点节点。翻页后由外层把焦点落回当前这一页，
+  /// 保证遥控器的「确定」点的是正在看的这部剧。
+  final FocusNode? actionFocusNode;
 
   /// 真实 feed 的 tags 常只有频道名（如「推荐」），过滤掉避免重复。
   String get _tags => drama.tags
@@ -182,6 +187,7 @@ class WatchFeedPage extends StatelessWidget {
                   children: <Widget>[
                     AppPillButton(
                       label: '看全集',
+                      focusNode: actionFocusNode,
                       icon: Icons.play_arrow_rounded,
                       height: 46,
                       radius: 14,

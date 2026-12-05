@@ -2,8 +2,10 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import 'app_state/appearance.dart';
+import 'app_state/route_observer.dart';
 import 'screens/app_shell.dart';
 import 'theme/app_theme.dart';
+import 'widgets/focus_ring_overlay.dart';
 
 class ApexApp extends StatelessWidget {
   const ApexApp({super.key});
@@ -28,6 +30,11 @@ class ApexApp extends StatelessWidget {
             PointerDeviceKind.trackpad,
           },
         ),
+        navigatorObservers: <NavigatorObserver>[routeObserver],
+        // 统一绘制焦点评标：这套界面按触屏设计，InkWell 的焦点高亮会被
+        // 不透明封面图盖住，远程操作时完全看不出当前在哪。
+        builder: (BuildContext context, Widget? child) =>
+            FocusRingOverlay(child: child ?? const SizedBox.shrink()),
         home: const AppShell(),
       ),
     );

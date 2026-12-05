@@ -1,0 +1,128 @@
+import 'package:flutter/material.dart';
+
+import '../theme/app_colors.dart';
+
+/// 全局焦点指示层。
+///
+/// 这套界面是按触屏做的：[InkWell] 确实能被方向键 / 遥控器聚焦，但它的焦点
+/// 高亮画在 Material 的 ink 层上，会被不透明的封面图、渐变背景盖住，所以
+/// 界面上看不到"当前在哪"。
+///
+/// 与其给每个可聚焦组件单独包一层描边（漏一个就少一处提示），这里在
+/// [Navigator] 之上统一绘制：监听 [FocusManager] 的焦点变化，取当前焦点
+/// 节点的 RenderBox 矩形，在其上画一圈品牌色描边。所有路由、所有组件一次覆盖。
+class FocusRingOverlay extends StatefulWidget {
+  const FocusRingOverlay({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<FocusRingOverlay> createState() => _FocusRingOverlayState();
+}
+
+class _FocusRingOverlayState extends State<FocusRingOverlay> {
+  /// 当前焦点矩形（全局坐标）。为空表示不显示。
+  final ValueNotifier<Rect?> _rect = ValueNotifier<Rect?>(null);
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addListener(_sync);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeListener(_sync);
+    _rect.dispose();
+    super.dispose();
+  }
+
+  void _sync() {
+    final FocusNode? node = FocusManager.instance.primaryFocus;
+    Rect? next;
+
+    // 输入框自己会画光标，不需要额外描边。
+    final BuildContext? ctx = node?.context;
+    if (ctx != null && ctx.widget is! EditableText) {
+      final RenderObject? ro = ctx.findRenderObject();
+      if (ro is RenderBox && ro.attached && ro.hasSize && ro.size.isFinite) {
+        final Offset topLeft = ro.localToGlobal(Offset.zero);
+        final Rect rect = topLeft & ro.size;
+        // 整屏大小的焦点（比如铺满的容器）画出来只会是一圈贴边的框，反而干扰。
+        final Size screen = MediaQueryData.fromView(
+          WidgetsBinding.instance.platformDispatcher.views.first,
+        ).size;
+        final bool looksLikeFullScreen =
+            rect.width >= screen.width - 2 && rect.height >= screen.height - 2;
+        if (!looksLikeFullScreen) {
+          next = rect;
+        }
+      }
+    }
+
+    if (next != _rect.value) {
+      _rect.value = next;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: <Widget>[
+        widget.child,
+        Positioned.fill(
+          child: IgnorePointer(
+            child: ValueListenableBuilder<Rect?>(
+              valueListenable: _rect,
+              builder: (BuildContext context, Rect? rect, _) {
+                if (rect == null) {
+                  return const SizedBox.shrink();
+                }
+                return CustomPaint(
+                  painter: _FocusRingPainter(
+                    rect: rect,
+                    color: context.colors.brand,
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _FocusRingPainter extends CustomPainter {
+  _FocusRingPainter({required this.rect, required this.color});
+
+  final Rect rect;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final RRect rr = RRect.fromRectAndRadius(
+      rect.inflate(2),
+      const Radius.circular(10),
+    );
+    // 先画一圈深色打底，浅色封面上也能看清。
+    canvas.drawRRect(
+      rr,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4
+        ..color = Colors.black.withValues(alpha: 0.45),
+    );
+    canvas.drawRRect(
+      rr,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..color = color,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_FocusRingPainter old) =>
+      old.rect != rect || old.color != color;
+}

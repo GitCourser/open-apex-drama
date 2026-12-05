@@ -33,6 +33,45 @@ class _AppShellState extends ConsumerState<AppShell> {
   int _index = 0;
   FollowingTab _followingTab = FollowingTab.continueWatching;
 
+  /// 导航条目的焦点节点：TV 端「返回」要把焦点逐级收回导航用。
+  late final List<FocusNode> _navNodes = List<FocusNode>.generate(
+    AppBottomNav.entries.length,
+    (int i) => FocusNode(debugLabel: 'nav$i'),
+  );
+
+  /// 焦点是否停在导航上。为 true 时信息流停止播放（返回键回到导航即停播）。
+  bool _navHasFocus = false;
+
+  @override
+  void dispose() {
+    for (final FocusNode node in _navNodes) {
+      node.dispose();
+    }
+    super.dispose();
+  }
+
+  void _onNavFocusChange(bool focused) {
+    if (focused == _navHasFocus) {
+      return;
+    }
+    setState(() => _navHasFocus = focused);
+  }
+
+  /// 「返回」逐级收敛：
+  /// 内容区 → 导航 → 首页 → 交给系统退回桌面。
+  bool _handleBack() {
+    if (!_navHasFocus) {
+      _navNodes[_index].requestFocus();
+      return true;
+    }
+    if (_index != 0) {
+      _selectTab(0);
+      _navNodes[0].requestFocus();
+      return true;
+    }
+    return false;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -117,7 +156,7 @@ class _AppShellState extends ConsumerState<AppShell> {
             children: <Widget>[
               const HomeScreen(),
               const CategoryScreen(),
-              WatchFeedScreen(active: _index == 2),
+              WatchFeedScreen(active: _index == 2 && !_navHasFocus),
               FollowingScreen(
                 selectedTab: _followingTab,
                 onTabChanged: (FollowingTab tab) =>
@@ -130,19 +169,41 @@ class _AppShellState extends ConsumerState<AppShell> {
             ],
           );
 
-          return Scaffold(
-            backgroundColor: colors.page,
-            body: wide
-                ? Row(
-                    children: <Widget>[
-                      AppSideNav(index: _index, onChanged: _selectTab),
-                      Expanded(child: content),
-                    ],
-                  )
-                : content,
-            bottomNavigationBar: wide
-                ? null
-                : AppBottomNav(index: _index, onChanged: _selectTab),
+          return PopScope(
+            // 返回键做成 TV 的逐级收敛，退出桌面交给下面的 SystemNavigator。
+            canPop: false,
+            onPopInvokedWithResult: (bool didPop, Object? result) {
+              if (didPop) {
+                return;
+              }
+              if (!_handleBack()) {
+                SystemNavigator.pop();
+              }
+            },
+            child: Scaffold(
+              backgroundColor: colors.page,
+              body: wide
+                  ? Row(
+                      children: <Widget>[
+                        AppSideNav(
+                          index: _index,
+                          onChanged: _selectTab,
+                          focusNodes: _navNodes,
+                          onNavFocusChange: _onNavFocusChange,
+                        ),
+                        Expanded(child: content),
+                      ],
+                    )
+                  : content,
+              bottomNavigationBar: wide
+                  ? null
+                  : AppBottomNav(
+                      index: _index,
+                      onChanged: _selectTab,
+                      focusNodes: _navNodes,
+                      onNavFocusChange: _onNavFocusChange,
+                    ),
+            ),
           );
         },
       ),
