@@ -9,6 +9,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../app_state/feed_prefs.dart';
+import '../app_state/route_observer.dart';
 import '../data/mock_data.dart';
 import '../data/recommend_rotation.dart';
 import '../models/drama.dart';
@@ -68,7 +69,25 @@ class _FeedMedia {
   /// 首帧渲染完成前，页面继续盖封面，避免黑屏。
   bool ready = false;
 
+  /// 是否已被切页作废。异步加载（取流 / open / 等首帧）每一步之后都要
+  /// 复查它：一旦为 true 就不能再 open、不能再起播，否则过期的那一路
+  /// 会在别的剧页面上自己出声。
+  bool cancelled = false;
+
+  /// 只标记作废并掐声音，不负责 dispose。
+  ///
+  /// 释放必须由创建它的一方（[_ensureCurrent] / [_preloadNext]）在退出时做，
+  /// 否则同一路会被两处 dispose：open 还没结束时被释放，mpv 实例反而不回收，
+  /// 翻几集之后就会明显变卡。
+  void cancel() {
+    cancelled = true;
+    try {
+      unawaited(player.pause());
+    } catch (_) {}
+  }
+
   Future<void> dispose() async {
+    cancelled = true;
     probe?.release();
     try {
       await player.stop();
@@ -79,7 +98,8 @@ class _FeedMedia {
   }
 }
 
-class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
+class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen>
+    with RouteAware, WidgetsBindingObserver {
   static const HomeFeedKey _feedKey = HomeFeedKey('推荐');
 
   final PageController _controller = PageController();
@@ -101,8 +121,26 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
   /// Tab 上的路由，此时 `didUpdateWidget` 不会触发，信息流不会自己停。
   bool _playerOpen = false;
 
+  /// 每一页「看全集」按钮的焦点节点。翻页后把焦点落回当前这一页，
+  /// 遥控器的「确定」才会作用在正在播的这部剧上，而不是列表里第一部。
+  final Map<int, FocusNode> _actionNodes = <int, FocusNode>{};
+
+  /// 正在异步打开（open + 等首帧）的那一路媒体。切页时立刻释放它：
+  /// 打开是异步的，不主动作废的话，等它回来时已经不在这一页了，
+  /// 却还会把声音放出来——这就是"上一部切走了还在响"的根因。
+  _FeedMedia? _pending;
+
   /// 信息流此刻是否允许出声：Tab 在前台，且没有全屏播放页盖着。
-  bool get _canPlay => widget.active && !_playerOpen;
+  bool get _canPlay => widget.active && !_playerOpen && !_covered;
+
+  /// 是否有别的路由（播放页/详情页…）盖在信息流上面。
+  ///
+  /// 必须记下来：只看 `widget.active`（底部 Tab 是否选中）是不够的——播放页
+  /// 是压在同一个 Tab 上的路由，`active` 仍为 true，于是 `_scheduleEnsureCurrent`
+  /// 会在我们释放播放器后立刻再建一路，结果是**两个 mpv 实例同时活着**：
+  /// 线程表里 mpv/worker、mpv/demux、av:hevc:df*、AudioTrack 全部成对出现，
+  /// CPU 直接翻倍。
+  bool _covered = false;
 
   /// 首屏只有一页时静默补一页；置位后不再自动追加，交给滑到底触发。
   bool _prefetchedExtraPage = false;
@@ -123,6 +161,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // 桌面端方向键整页切换。HardwareKeyboard 处理器先于焦点链，
     // PageView 自身不会再把 ↓ 当成一小段滚动。
     HardwareKeyboard.instance.addHandler(_handleKeyEvent);
@@ -130,8 +169,16 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
 
   @override
   void dispose() {
+    routeObserver.unsubscribe(this);
+    WidgetsBinding.instance.removeObserver(this);
+    for (final FocusNode node in _actionNodes.values) {
+      node.dispose();
+    }
+    _actionNodes.clear();
     HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     _loadToken++;
+    unawaited(_pending?.dispose());
+    _pending = null;
     unawaited(_current?.dispose());
     unawaited(_next?.dispose());
     _controller.dispose();
@@ -152,12 +199,20 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     _stepPage(direction);
   }
 
+  /// 方向键整页切换。这里不按平台判断：有没有按键是**设备能力**问题——没有键盘、
+  /// 没有遥控器的设备根本不会产生 [KeyEvent]；反过来 Android TV 遥控器、外接键盘
+  /// 都是真实存在的输入源，用平台白名单去猜只会漏掉它们。
   bool _handleKeyEvent(KeyEvent event) {
-    if (!_isDesktop || !widget.active || event is! KeyDownEvent) {
+    if (!widget.active || event is! KeyDownEvent) {
       return false;
     }
     // 播放页、弹窗盖在上面时不抢按键。
     if (ModalRoute.of(context)?.isCurrent == false) {
+      return false;
+    }
+    // 输入框聚焦时方向键归还输入框：HardwareKeyboard 的处理器跑在焦点链之前，
+    // 不挡的话输入框里就没法左右移动光标。
+    if (FocusManager.instance.primaryFocus?.context?.widget is EditableText) {
       return false;
     }
     if (event.logicalKey == LogicalKeyboardKey.arrowDown ||
@@ -195,6 +250,73 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final ModalRoute<dynamic>? route = ModalRoute.of(context);
+    if (route is PageRoute) {
+      routeObserver.subscribe(this, route);
+    }
+  }
+
+  /// 被别的页面（详情 / 搜索 / 设置…）盖住时停播：Flutter 不会因为路由被
+  /// 覆盖就停下来，不主动暂停的话声音和流量都会在后台继续跑。
+  /// 被别的页面（详情 / 搜索 / 设置…）盖住时停播并**释放**播放器。
+  ///
+  /// 只 pause 不释放的话，信息流的这一路会一直占着一个 mpv 实例 + 视频
+  /// 纹理；再叠加播放页自己的主/预加载两路，就是三个 AudioTrack、三百兆
+  /// GL 内存，几集之后必卡。
+  @override
+  void didPushNext() {
+    _covered = true;
+    _releaseFeedPlayers();
+  }
+
+  /// 退到后台 / 回到桌面时立即停播。
+  ///
+  /// 之前只处理了"被别的页面盖住"，用户按遥控器退回桌面时 App 只是进入
+  /// paused，播放器不受影响，声音会一直响到进程被杀。
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.detached:
+        unawaited(_current?.player.pause());
+      case AppLifecycleState.resumed:
+      case AppLifecycleState.inactive:
+        break;
+    }
+  }
+
+  @override
+  void didPopNext() {
+    _covered = false;
+    if (_canPlay && _feed.isNotEmpty) {
+      unawaited(_ensureCurrent(_feed[_index.clamp(0, _feed.length - 1)]));
+    }
+  }
+
+  /// 释放信息流持有的全部播放器（当前 / 预加载 / 在途）。
+  ///
+  /// 页面不可见时它们只是噪音：占着 mpv 实例和视频输出纹理，CPU 也降不下来。
+  void _releaseFeedPlayers() {
+    final _FeedMedia? current = _current;
+    final _FeedMedia? preload = _next;
+    final _FeedMedia? pending = _pending;
+    _current = null;
+    _next = null;
+    _pending = null;
+    _loadToken++;
+    pending?.cancel();
+    unawaited(current?.dispose());
+    unawaited(preload?.dispose());
+    unawaited(pending?.dispose());
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  @override
   void didUpdateWidget(covariant WatchFeedScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.active && !oldWidget.active) {
@@ -204,13 +326,8 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
         unawaited(_ensureCurrent(drama));
       }
     } else if (!widget.active && oldWidget.active) {
-      _current?.player.pause();
-      final _FeedMedia? preload = _next;
-      _next = null;
-      unawaited(preload?.dispose());
-      if (mounted) {
-        setState(() {});
-      }
+      // 切走标签页同样释放，别让后台留着一路播放器。
+      _releaseFeedPlayers();
     }
   }
 
@@ -287,7 +404,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     await oldCurrent?.dispose();
     await oldNext?.dispose();
 
-    final _FeedMedia? media = await _prepareMedia(drama);
+    final _FeedMedia? media = await _prepareMedia(drama, token: token);
     if (!mounted || token != _loadToken || !widget.active) {
       await media?.dispose();
       return;
@@ -307,16 +424,28 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     if (mounted) {
       setState(() {});
     }
-    final bool ok = await _openMedia(media, autoplay: true);
+    // autoplay 交给下面校验通过之后再触发：_openMedia 内部会等一帧 + 250ms，
+    // 这期间用户完全可能已经切到别的剧，让过期的加载自己起播就是"串音"的来源。
+    _pending = media;
+    final bool ok = await _openMedia(media, autoplay: false);
+    _pending = null;
     if (!mounted || token != _loadToken || !widget.active) {
-      _current = null;
+      // 只清理**自己这一轮**：新一轮可能已经把 _current 换成它自己的 media，
+      // 无脑置空会把那次播放的 controller 摘掉，界面上就会重新触发加载，
+      // 于是同一部剧被打开两路播放器、声音叠在一起。
+      if (identical(_current, media)) {
+        _current = null;
+      }
       await media.dispose();
       return;
     }
     _loading = false;
     if (!ok) {
-      _current = null;
-      _failed.add(drama.id);
+      // 同上：被取消的一轮不要动新一轮的状态。
+      if (identical(_current, media)) {
+        _current = null;
+        _failed.add(drama.id);
+      }
       await media.dispose();
       if (mounted) {
         setState(() {});
@@ -327,6 +456,12 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     if (mounted) {
       setState(() {});
     }
+    // 校验通过才起播（见上面 _pending 的注释）。
+    if (media.cancelled || token != _loadToken) {
+      return;
+    }
+    media.player.setVolume(_muted ? 0 : 100);
+    unawaited(media.player.play());
     unawaited(_preloadNext());
     // 首屏往往只有一页（推荐频道第一页约八部），滑两下就到底会被当成没内容，
     // 这里在首条就绪后静默补一页；只补一次，之后交给滑到底触发。
@@ -357,6 +492,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     final _FeedMedia? media = await _prepareMedia(
       next,
       role: PlayerRole.preload,
+      token: token,
     );
     if (!mounted || token != _loadToken || !widget.active) {
       await media?.dispose();
@@ -429,12 +565,18 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
   Future<_FeedMedia?> _prepareMedia(
     Drama drama, {
     PlayerRole role = PlayerRole.main,
+    int? token,
   }) async {
     Player? player;
     PlayerProbe? probe;
     try {
       final repo = ref.read(playbackRepositoryProvider);
       final List<EpisodeInfo> episodes = await repo.episodes(drama.id);
+      // 取流是网络请求，几秒钟很常见；回来时用户可能早就切到别的剧了。
+      // 不在这里中止的话，后面还会建播放器、开流、起播，声音就串了。
+      if (token != null && token != _loadToken) {
+        return null;
+      }
       if (episodes.isEmpty) {
         _logFeedFailure(PlayerOpenFailure.noStream);
         return null;
@@ -445,6 +587,9 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
       );
       // 随心看是前台播放：走带恢复的解析，坏流还有机会换到可解码的编码。
       final PlaybackBundle bundle = await repo.resolveForPlayback(first.id);
+      if (token != null && token != _loadToken) {
+        return null;
+      }
       final StreamInfo? stream = bundle.decodablePreferred ??
           bundle.preferred ??
           (bundle.streams.isEmpty ? null : bundle.streams.first);
@@ -494,6 +639,10 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
       // 页面已先挂上 Video/Surface，再 open。
       await WidgetsBinding.instance.endOfFrame;
       await Future<void>.delayed(const Duration(milliseconds: 250));
+      // 这 250ms 里用户很可能已经翻页了，作废就别再开流。
+      if (media.cancelled) {
+        return false;
+      }
       if (media.bundle.hasKey) {
         await (media.player.platform as dynamic).setProperty(
           'demuxer-lavf-o',
@@ -506,6 +655,13 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
       );
       await media.player.setVolume(0);
       await media.player.open(Media(media.stream.url), play: false);
+      // open 期间被切走：立刻停掉，别让它在后台继续拉流。
+      if (media.cancelled) {
+        try {
+          await media.player.stop();
+        } catch (_) {}
+        return false;
+      }
       bool rendered = true;
       await media.controller?.waitUntilFirstFrameRendered.timeout(
         const Duration(seconds: 6),
@@ -517,6 +673,10 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
         media.probe?.note('player_open_failure', <String, Object>{
           'failure': PlayerOpenFailure.firstFrame,
         });
+        return false;
+      }
+      // 等首帧最多 6 秒，这期间被切走同样不能起播。
+      if (media.cancelled) {
         return false;
       }
       // 开流要等一帧再等 250ms，期间用户可能已经点进播放页或切走了 Tab：
@@ -543,6 +703,23 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
 
   void _onPageChanged(int index) {
     setState(() => _index = index);
+    // 先作废正在异步打开的那一路：它回来时已经不属于当前页了。
+    // 只标记 + 掐声音，释放交给它自己的 owner，避免重复 dispose。
+    final _FeedMedia? pending = _pending;
+    _pending = null;
+    pending?.cancel();
+    // 再同步停掉上一部：只靠后面的 dispose 有时来不及，声音会拖到下一部
+    // 起来之后还在响（第一部尤其明显）。
+    final _FeedMedia? outgoing = _current;
+    if (outgoing != null &&
+        index >= 0 &&
+        index < _feed.length &&
+        outgoing.dramaId != _feed[index].id) {
+      unawaited(outgoing.player.pause());
+    }
+    // 翻页后把焦点交给当前这一页的「看全集」，遥控器的「确定」才会落在
+    // 正在播的这部剧上（否则一直指向最初的页面）。
+    _actionNodes[index]?.requestFocus();
     if (index >= 0 && index < _feed.length) {
       // 记住停在哪一部，下次进这条流从它的下一部接着往下刷。
       unawaited(saveFeedLastSeriesId(_feed[index].id));
@@ -560,6 +737,15 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
         promoted.dramaId == drama.id &&
         promoted.ready) {
       final _FeedMedia? old = _current;
+      // 同一路已经在播就别再起一次，否则两路声音叠在一起。
+      if (identical(old, promoted)) {
+        return;
+      }
+      // 旧的一路先掐声音，再异步回收；不先 pause 的话 dispose 还没跑完，
+      // 新的已经开播了，两秒内就是双声道叠加。
+      if (old != null) {
+        unawaited(old.player.pause());
+      }
       _current = promoted;
       _next = null;
       _loadToken++;
@@ -771,6 +957,8 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
                     isLast: page == total - 1,
                     onTogglePlay: _togglePlay,
                     onOpenFull: () => _openFull(drama),
+                    actionFocusNode:
+                        _actionNodes.putIfAbsent(page, () => FocusNode()),
                   );
                 },
               ),
