@@ -9,6 +9,7 @@ import '../../models/drama.dart';
 import '../../models/playback.dart';
 import '../../models/search_results.dart';
 import '../../models/series_detail.dart';
+import '../../services/net_diagnostics.dart';
 import '../../services/runtime_config.dart';
 import '../mappers.dart';
 import '../rank_mapper.dart';
@@ -37,12 +38,18 @@ class SdkCatalogRepository implements CatalogRepository {
 
   Set<String> get _watched => _watchedSource?.call() ?? const <String>{};
 
-  Future<T> _guard<T>(Future<T> Function(OpenhongguoClient client) run) async {
+  /// [op] 用于诊断日志：SDK 请求失败时记下操作类别与错误码。
+  Future<T> _guard<T>(
+    NetOp op,
+    Future<T> Function(OpenhongguoClient client) run,
+  ) async {
     try {
       final OpenhongguoClient client = await _service.client();
       return await run(client);
     } catch (error) {
-      throw OpenhongguoService.translate(error);
+      final ApiException translated = OpenhongguoService.translate(error);
+      recordNetError(op: op, error: translated);
+      throw translated;
     }
   }
 
@@ -52,7 +59,7 @@ class SdkCatalogRepository implements CatalogRepository {
     if (channel == null) {
       throw UnsupportedError('频道「$channelLabel」暂未接入 SDK');
     }
-    return _guard<DramaPage>((OpenhongguoClient client) async {
+    return _guard<DramaPage>(NetOp.discover, (OpenhongguoClient client) async {
       final PagedResult<SeriesSummary> page = await client.discover(
         DiscoverOptions(
           channel: channel,
@@ -83,7 +90,7 @@ class SdkCatalogRepository implements CatalogRepository {
     String cursor = '',
     int pageSize = 20,
   }) {
-    return _guard<SearchPage>((OpenhongguoClient client) async {
+    return _guard<SearchPage>(NetOp.search, (OpenhongguoClient client) async {
       final PagedResult<SeriesSummary> page = await client.search(
         query,
         SearchOptions(
@@ -228,7 +235,7 @@ class SdkCatalogRepository implements CatalogRepository {
 
   @override
   Future<List<String>> suggest(String prefix) {
-    return _guard<List<String>>((OpenhongguoClient client) async {
+    return _guard<List<String>>(NetOp.suggest, (OpenhongguoClient client) async {
       final List<Suggestion> items = await client.suggest(prefix);
       return <String>[
         for (final Suggestion s in items) s.text.isEmpty ? s.keyword : s.text,
@@ -238,7 +245,7 @@ class SdkCatalogRepository implements CatalogRepository {
 
   @override
   Future<SearchHome> searchHome() {
-    return _guard<SearchHome>((OpenhongguoClient client) async {
+    return _guard<SearchHome>(NetOp.searchHome, (OpenhongguoClient client) async {
       final HotSearch hot = await client.hotSearch();
       return SearchHome(
         guesses: <SearchCandidate>[
@@ -267,7 +274,8 @@ class SdkCatalogRepository implements CatalogRepository {
 
   @override
   Future<List<Drama>> categorySeries(String categoryId) {
-    return _guard<List<Drama>>((OpenhongguoClient client) async {
+    return _guard<List<Drama>>(NetOp.category,
+        (OpenhongguoClient client) async {
       final CategoryPage page = await client.categoryLanding(categoryId);
       return <Drama>[
         for (final SeriesSummary item in page.items) dramaFromSummary(item),
@@ -280,7 +288,7 @@ class SdkCatalogRepository implements CatalogRepository {
     Map<String, List<String>>? selections,
     String cursor = '',
   }) {
-    return _guard<DramaPage>((OpenhongguoClient client) async {
+    return _guard<DramaPage>(NetOp.filter, (OpenhongguoClient client) async {
       final ShortFilterPage page = await client.shortFilter(
         ShortFilterQuery(
           selections: selections,
@@ -299,7 +307,8 @@ class SdkCatalogRepository implements CatalogRepository {
 
   @override
   Future<List<FilterGroupData>> filterPanel() {
-    return _guard<List<FilterGroupData>>((OpenhongguoClient client) async {
+    return _guard<List<FilterGroupData>>(NetOp.filterPanel,
+        (OpenhongguoClient client) async {
       final List<FilterRow> rows = await client.shortFilterPanel();
       return <FilterGroupData>[
         for (final FilterRow row in rows)
@@ -350,9 +359,8 @@ class SdkCatalogRepository implements CatalogRepository {
   Future<SeriesDetailData> _fetchDetail(String seriesId) async {
     final _CachedDetail? cached = _detailCache[seriesId];
     try {
-      final SeriesDetailData data = await _guard<SeriesDetailData>((
-        OpenhongguoClient client,
-      ) async {
+      final SeriesDetailData data = await _guard<SeriesDetailData>(NetOp.detail,
+          (OpenhongguoClient client) async {
         // 先取详情确定类型；推荐、多季、同类型频道随后并行发出，
         // 不再等三个请求全部结束才补推荐。
         final Series series = await client.getSeries(seriesId);
@@ -555,7 +563,8 @@ class SdkCatalogRepository implements CatalogRepository {
 
   @override
   Future<List<Drama>> newReleases({String? date}) {
-    return _guard<List<Drama>>((OpenhongguoClient client) async {
+    return _guard<List<Drama>>(NetOp.newReleases,
+        (OpenhongguoClient client) async {
       final NewReleasePage page = await client.newReleases(
         NewReleaseQuery(date: date),
       );
@@ -659,12 +668,18 @@ class SdkPlaybackRepository implements PlaybackRepository {
   final Map<String, Future<List<EpisodeInfo>>> _episodesInFlight =
       <String, Future<List<EpisodeInfo>>>{};
 
-  Future<T> _guard<T>(Future<T> Function(OpenhongguoClient client) run) async {
+  /// [op] 用于诊断日志：SDK 请求失败时记下操作类别与错误码。
+  Future<T> _guard<T>(
+    NetOp op,
+    Future<T> Function(OpenhongguoClient client) run,
+  ) async {
     try {
       final OpenhongguoClient client = await _service.client();
       return await run(client);
     } catch (error) {
-      throw OpenhongguoService.translate(error);
+      final ApiException translated = OpenhongguoService.translate(error);
+      recordNetError(op: op, error: translated);
+      throw translated;
     }
   }
 
@@ -714,7 +729,8 @@ class SdkPlaybackRepository implements PlaybackRepository {
   }
 
   Future<List<EpisodeInfo>> _fetchEpisodes(String seriesId) {
-    return _guard<List<EpisodeInfo>>((OpenhongguoClient client) async {
+    return _guard<List<EpisodeInfo>>(NetOp.episodes,
+        (OpenhongguoClient client) async {
         // listEpisodes 是分页接口（默认一页 20 条），必须按 cursor 翻页
         // 拉全，否则百集剧只显示首页 20 集。上限防御：单剧最多 50 页。
         final List<EpisodeInfo> all = <EpisodeInfo>[];
@@ -849,6 +865,7 @@ class SdkPlaybackRepository implements PlaybackRepository {
     for (int attempt = 0; ; attempt++) {
       try {
         final PlaybackBundle bundle = await _guard<PlaybackBundle>(
+          NetOp.resolve,
           (OpenhongguoClient client) async {
             final PlaybackResult result = await client.resolvePlayback(
               episodeId,
@@ -888,7 +905,8 @@ class SdkPlaybackRepository implements PlaybackRepository {
   @override
   Future<List<DanmakuCue>> danmaku(String seriesId, String episodeId) async {
     try {
-      return await _guard<List<DanmakuCue>>((OpenhongguoClient client) async {
+      return await _guard<List<DanmakuCue>>(NetOp.danmaku,
+          (OpenhongguoClient client) async {
         final List<DanmakuCue> cues = <DanmakuCue>[];
         String cursor = '';
         // 服务端按播放时间分 30 秒一段下发，一集通常 2~6 页；

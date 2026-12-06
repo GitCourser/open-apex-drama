@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app_state/project_info.dart';
+import 'diagnostic_log.dart';
 
 /// 播放取址通道。
 ///
@@ -229,11 +230,14 @@ class RuntimeConfig {
           await prefs.setString(_signerScopeKey, scopeValue);
         }
         await prefs.setInt(_fetchedAtKey, current.millisecondsSinceEpoch);
+        // 配置取到与否是排查远程开关是否生效的关键信号，进出诊断日志。
+        DiagnosticLog.instance.record('runtime_config', {'ok': true});
         return;
       } catch (error) {
         debugPrint('runtime.json 读取失败 $url: $error');
       }
     }
+    DiagnosticLog.instance.record('runtime_config', {'ok': false});
   }
 
   /// 从配置正文里取出 `signer.<field>`；结构不对返回 null。

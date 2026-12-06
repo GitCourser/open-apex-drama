@@ -145,14 +145,20 @@ class DiagnosticLog {
     _saveTimer?.cancel();
     _saveTimer = null;
     return _writes = _writes.then((_) async {
+      final Directory? directory;
       try {
-        final Directory directory = await _directory();
-        final file = File(
-          '${directory.path}${Platform.pathSeparator}apex-diagnostics.json',
-        );
+        directory = await _directory();
+      } catch (_) {
+        // 目录不可得（平台通道未就绪的测试环境等）不是文件错误：
+        // 保留未落盘事件，下次 flush 再试。
+        return;
+      }
+      final file = File(
+        '${directory.path}${Platform.pathSeparator}apex-diagnostics.json',
+      );
+      try {
         // Lock a separate file: renaming the data file must not replace the lock.
-        final lock = await File('${file.path}.lock')
-            .open(mode: FileMode.append);
+        final lock = await File('${file.path}.lock').open(mode: FileMode.append);
         try {
           await lock.lock(FileLock.blockingExclusive);
           final cached = await _read(file);

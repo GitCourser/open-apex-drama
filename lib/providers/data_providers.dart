@@ -12,6 +12,7 @@ import '../models/catalog.dart';
 import '../models/drama.dart';
 import '../models/playback.dart';
 import '../models/series_detail.dart';
+import '../services/net_diagnostics.dart';
 import 'watch_providers.dart';
 
 /// 数据源模式：SDK 直连 / mock 演示。
@@ -226,10 +227,20 @@ final homeFeedProvider = FutureProvider.family<HomeFeed, HomeFeedKey>(
       if (page.items.isNotEmpty) {
         return _toFeed(page);
       }
-      return await _fallback(key.channelLabel, '该频道暂时没有内容');
+      // 服务端应答正常但列表为空也可能与门禁有关，一并留痕。
+      return await _fallback(
+        key.channelLabel,
+        '该频道暂时没有内容',
+        kind: NetErrorKind.empty,
+      );
     } on ApiException catch (error) {
-      return await _fallback(key.channelLabel, error.userMessage);
+      return await _fallback(
+        key.channelLabel,
+        error.userMessage,
+        kind: netErrorKindFromApiCode(error.code),
+      );
     } on UnsupportedError {
+      // 频道未接入是配置问题而非网络错误，不进日志。
       return await _fallback(key.channelLabel, '该频道暂未接入真实数据');
     }
   },
@@ -243,7 +254,15 @@ HomeFeed _toFeed(DramaPage page) => HomeFeed(
 
 /// 降级到演示数据。只给第一页且标记无下一页：游标属于真实数据源，
 /// 拿它去请求演示数据没有意义；此时「换一换」退回本地轮转。
-Future<HomeFeed> _fallback(String channelLabel, String reason) async {
+/// kind 非空时同步记进诊断日志（issue #89：此前 feed 失败完全无痕）。
+Future<HomeFeed> _fallback(
+  String channelLabel,
+  String reason, {
+  NetErrorKind? kind,
+}) async {
+  if (kind != null) {
+    recordFeedFallback(kind: kind);
+  }
   final DramaPage page = await MockCatalogRepository().discoverFeed(
     channelLabel,
   );
