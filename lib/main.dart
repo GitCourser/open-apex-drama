@@ -24,15 +24,8 @@ import 'services/runtime_config.dart';
 import 'services/telemetry_service.dart';
 
 /// 编译期数据源开关：`--dart-define=USE_MOCK=true` 时启动即用 Mock 数据
-/// （桌面开发等场景）；缺省仍为 SDK 直连，Android 行为不变。
-/// 运行时仍可在 SDK 调试页手动切换。
+/// 已接入 SDK 的平台仍可在 SDK 调试页手动切换。
 const bool _useMock = bool.fromEnvironment('USE_MOCK');
-
-/// 初始状态为 mock 的 [DataModeNotifier]，其余行为（含手动切换）全部沿用。
-class _MockFirstDataModeNotifier extends DataModeNotifier {
-  @override
-  DataMode build() => DataMode.mock;
-}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -52,7 +45,7 @@ Future<void> main() async {
   // window_manager（播放页窗口全屏用）要求在 runApp 前初始化。
   // 该插件只有桌面实现：Android 上调用其 channel 会抛 MissingPluginException
   // 且发生在 runApp 之前 → 黑屏（v1.1.0 线上事故），必须按平台 gating。
-  if (Platform.isWindows || Platform.isMacOS) {
+  if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
     await windowManager.ensureInitialized();
   }
   try {
@@ -80,14 +73,22 @@ Future<void> main() async {
   await loadDownloadPrefs();
   // 先把磁盘里的运行时配置应用上（很快），保证 SDK 客户端创建时已经知道
   // 签名服务地址；网络刷新放到 runApp 之后，不阻塞启动。
-  await RuntimeConfig.applyCached();
-  unawaited(RuntimeConfig.load());
+  final bool sdkAvailable = !Platform.isLinux;
+  if (sdkAvailable) {
+    await RuntimeConfig.applyCached();
+    unawaited(RuntimeConfig.load());
+  }
   TelemetryService.instance.trackAppLaunch();
   runApp(
     ProviderScope(
       overrides: [
-        if (_useMock)
-          dataModeProvider.overrideWith(_MockFirstDataModeNotifier.new),
+        if (_useMock || !sdkAvailable)
+          dataModeProvider.overrideWith(
+            () => DataModeNotifier(
+              initialMode: DataMode.mock,
+              sdkAvailable: sdkAvailable,
+            ),
+          ),
       ],
       child: const ApexApp(),
     ),

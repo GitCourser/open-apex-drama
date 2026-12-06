@@ -29,9 +29,10 @@ class HomeScreen extends ConsumerStatefulWidget {
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   static const List<String> _tabs = <String>['推荐', '漫剧', '短剧', '电影'];
 
-  /// 桌面（Windows / macOS）走宽窗布局：隐藏首页轮播、海报限高 380。
+  /// 桌面（Windows / macOS / Linux）走宽窗布局：隐藏首页轮播、海报限高 380。
   /// 移动端保留轮播并按原始比例撑高。
-  static bool get _isDesktop => Platform.isWindows || Platform.isMacOS;
+  static bool get _isDesktop =>
+      Platform.isWindows || Platform.isMacOS || Platform.isLinux;
 
   int _tabIndex = 0;
 

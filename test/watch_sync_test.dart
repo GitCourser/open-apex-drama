@@ -1,7 +1,11 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:apexduanju/data/local/watch_store.dart';
+import 'package:apexduanju/providers/sync_providers.dart';
+import 'package:apexduanju/providers/watch_providers.dart';
 import 'package:apexduanju/services/watch_sync_document.dart';
 import 'package:apexduanju/services/watch_sync_service.dart';
 import 'package:apexduanju/services/webdav_client.dart';
@@ -94,6 +98,48 @@ class _FakeWebDavClient extends WebDavClient {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('Linux 的模拟数据不会启用 WebDAV 同步', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    try {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        WebDavSyncSettings.serverKey: 'http://127.0.0.1:1/',
+        WebDavSyncSettings.usernameKey: 'user',
+        WebDavSyncSettings.passwordKey: 'password',
+        WebDavSyncSettings.modeKey: SyncMode.onChange.name,
+      });
+      int storeReads = 0;
+      final container = ProviderContainer.test(
+        overrides: [
+          watchStoreProvider.overrideWith((ref) async {
+            storeReads++;
+            return WatchStore.load();
+          }),
+        ],
+      );
+      final state = await container.read(webDavSyncProvider.future);
+      final sync = container.read(webDavSyncProvider.notifier);
+      sync.checkAutoSync();
+      expect(state.isConfigured, isFalse);
+      expect(await sync.syncNow(), '敬请期待');
+      expect(await sync.syncNow(manual: false), '敬请期待');
+      await expectLater(
+        sync.testConnection(
+          const WebDavConfig(
+            serverUrl: 'http://127.0.0.1:1/',
+            username: 'user',
+            password: 'password',
+          ),
+        ),
+        throwsA(isA<WebDavException>().having((e) => e.message, 'message', '敬请期待')),
+      );
+      expect(storeReads, 0);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(WebDavSyncSettings.usernameKey), 'user');
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
 
   setUp(() {
     SharedPreferences.setMockInitialValues(<String, Object>{});

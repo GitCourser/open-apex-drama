@@ -1,7 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, visibleForTesting;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'update_manifest.dart';
@@ -13,6 +14,8 @@ import 'update_manifest.dart';
 /// 仓库尚无 release 时 API 返回 404，视为无更新。
 class UpdateService {
   const UpdateService._();
+
+  static bool get isSupported => defaultTargetPlatform != TargetPlatform.linux;
 
   static const String _owner = 'Sxuan-Coder';
   static const String _repo = 'open-apex-drama';
@@ -55,6 +58,9 @@ class UpdateService {
     /// 测试注入用；默认 [UpdateManifest.urls]。
     List<String>? manifestUrls,
   }) async {
+    if (!isSupported) {
+      return null;
+    }
     if (useCache) {
       final UpdateInfo? cached = await _readCache(currentVersion);
       if (cached != null) {

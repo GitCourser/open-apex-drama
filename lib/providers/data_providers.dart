@@ -18,12 +18,20 @@ import 'watch_providers.dart';
 enum DataMode { sdk, mock }
 
 class DataModeNotifier extends Notifier<DataMode> {
+  DataModeNotifier({this.initialMode = DataMode.sdk, this.sdkAvailable = true});
+
+  final DataMode initialMode;
+  final bool sdkAvailable;
+
   @override
-  DataMode build() => DataMode.sdk;
+  DataMode build() => sdkAvailable ? initialMode : DataMode.mock;
 
-  void set(DataMode mode) => state = mode;
+  void set(DataMode mode) {
+    if (mode == DataMode.sdk && !sdkAvailable) return;
+    state = mode;
+  }
 
-  void toggle() => state = state == DataMode.sdk ? DataMode.mock : DataMode.sdk;
+  void toggle() => set(state == DataMode.sdk ? DataMode.mock : DataMode.sdk);
 }
 
 final NotifierProvider<DataModeNotifier, DataMode> dataModeProvider =

@@ -8,6 +8,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import '../providers/sync_providers.dart';
 import '../services/update_mirror_probe.dart';
 import '../services/update_prompt.dart';
+import '../services/update_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/app_bottom_nav.dart';
 import 'category_screen.dart';
@@ -38,8 +39,12 @@ class _AppShellState extends ConsumerState<AppShell> {
     super.initState();
     // 启动默认检查更新：静默模式（失败/已是最新不提示，仅发现新版弹窗）。
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _startupUpdateCheck();
-      _startupAutoSync();
+      if (UpdateService.isSupported) {
+        _startupUpdateCheck();
+      }
+      if (WebDavSyncController.isSupported) {
+        _startupAutoSync();
+      }
     });
   }
 
@@ -96,7 +101,9 @@ class _AppShellState extends ConsumerState<AppShell> {
     final bool isDark = context.isDark;
     // 保活 WebDAV 同步控制器：应用启动即挂上变更监听与每日检查，
     // 不需要用户先打开同步设置页。
-    ref.watch(webDavSyncProvider);
+    if (WebDavSyncController.isSupported) {
+      ref.watch(webDavSyncProvider);
+    }
     final SystemUiOverlayStyle overlayStyle = SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
       statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,

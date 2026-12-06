@@ -32,10 +32,6 @@ class _DiagnosticFake extends FakePlatformPlayer {
     bufferController.add(buffer);
   }
 
-  void emitVideoSize(int width, int height) {
-    videoParamsController.add(VideoParams(dw: width, dh: height));
-  }
-
   void emitError(String message) {
     errorController.add(message);
   }

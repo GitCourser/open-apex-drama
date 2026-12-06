@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:apexduanju/services/update_manifest.dart';
 import 'package:apexduanju/services/update_service.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -18,6 +19,31 @@ void main() {
 
   tearDown(() async {
     await server.close(force: true);
+  });
+
+  test('Linux 不请求 Release 或镜像清单', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    try {
+      int requests = 0;
+      server.listen((request) {
+        requests++;
+        request.response
+          ..statusCode = HttpStatus.notFound
+          ..close();
+      });
+      expect(
+        await UpdateService.check(
+          '1.5.0',
+          useCache: false,
+          apiUrl: '$base/latest',
+          manifestUrls: <String>['$base/updates.json'],
+        ),
+        isNull,
+      );
+      expect(requests, 0);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 
   test('API 失败时从 updates.json 兜底并拼出下载地址', () async {

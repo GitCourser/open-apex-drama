@@ -11,7 +11,8 @@ import '../theme/app_colors.dart';
 /// 客户端），移动端（含平板）维持原 720dp 封顶不变。
 double horizontalPagePadding(BuildContext context) {
   final double width = MediaQuery.sizeOf(context).width;
-  final double maxContentWidth = Platform.isWindows || Platform.isMacOS
+  final double maxContentWidth =
+      Platform.isWindows || Platform.isMacOS || Platform.isLinux
       ? 1200
       : AppTokens.maxContentWidth;
   if (width > maxContentWidth + AppTokens.pagePadding * 2) {
@@ -37,7 +38,10 @@ double horizontalFormPadding(
 /// first frame (viewport metrics still empty) cannot yield negative grid
 /// extents.
 double pageContentWidth(BuildContext context) {
-  return math.max(0, MediaQuery.sizeOf(context).width - horizontalPagePadding(context) * 2);
+  return math.max(
+    0,
+    MediaQuery.sizeOf(context).width - horizontalPagePadding(context) * 2,
+  );
 }
 
 /// Responsive column count for the poster grid.

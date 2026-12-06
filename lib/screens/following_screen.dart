@@ -114,6 +114,15 @@ class _SyncHeaderActions extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final AppColors colors = context.colors;
+    if (!WebDavSyncController.isSupported) {
+      return Tooltip(
+        message: 'WebDAV 云同步',
+        child: Text(
+          WebDavSyncController.unavailableMessage,
+          style: TextStyle(color: colors.textSecondary, fontSize: 12),
+        ),
+      );
+    }
     final WebDavSyncState? state = ref.watch(webDavSyncProvider).value;
     final bool syncing = state?.syncing ?? false;
 

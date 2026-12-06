@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app_state/project_info.dart';
 import 'update_mirrors.dart';
+import 'update_service.dart';
 
 /// 启动后台测速三个下载镜像，按「拿到 512KB 探针数据的总耗时」排序。
 ///
@@ -29,6 +30,9 @@ class UpdateMirrorProbe {
     required String currentVersion,
     bool force = false,
   }) {
+    if (!UpdateService.isSupported) {
+      return Future<void>.value();
+    }
     final Future<void>? running = _running;
     if (running != null) {
       return running;

@@ -12,7 +12,7 @@ import 'danmaku_settings_panel.dart';
 /// 两端共用同一份 [danmakuSettingsNotifier]，改动即时通知播放页重绘；
 /// 移动端只给少量预设档，桌面端给更细的档位与位置说明。
 Future<void> showDanmakuSettings(BuildContext context) {
-  if (Platform.isWindows || Platform.isMacOS) {
+  if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
     return showDialog<void>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.55),

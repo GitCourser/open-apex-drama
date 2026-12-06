@@ -8,6 +8,7 @@ import '../app_state/project_info.dart';
 import '../providers/watch_providers.dart';
 import '../services/external_link.dart';
 import '../services/update_prompt.dart';
+import '../services/update_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/ambient_glow.dart';
 import '../widgets/app_pill_button.dart';
@@ -229,13 +230,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       onOpenCategory: widget.onOpenCategory,
                     ),
                     const SizedBox(height: 24),
-                    AppPillButton(
-                      icon: Icons.system_update_rounded,
-                      label: _checkingUpdate ? '正在检查更新…' : '检查更新',
-                      expand: true,
-                      onPressed: _checkingUpdate ? null : _checkUpdate,
-                    ),
-                    const SizedBox(height: 10),
+                    if (UpdateService.isSupported) ...<Widget>[
+                      AppPillButton(
+                        icon: Icons.system_update_rounded,
+                        label: _checkingUpdate ? '正在检查更新…' : '检查更新',
+                        expand: true,
+                        onPressed: _checkingUpdate ? null : _checkUpdate,
+                      ),
+                      const SizedBox(height: 10),
+                    ],
                     AppPillButton(
                       icon: Icons.star_rounded,
                       label: '去 GitHub 给 $projectRepoName 点 Star',

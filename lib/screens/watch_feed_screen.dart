@@ -68,8 +68,15 @@ class _FeedMedia {
   /// 首帧渲染完成前，页面继续盖封面，避免黑屏。
   bool ready = false;
 
-  Future<void> dispose() async {
+  Future<void>? _disposal;
+
+  Future<void> dispose() => _disposal ??= _dispose();
+
+  Future<void> _dispose() async {
     probe?.release();
+    try {
+      await player.setVolume(0);
+    } catch (_) {}
     try {
       await player.stop();
     } catch (_) {}
@@ -96,6 +103,8 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
   bool _muted = false;
   bool _scheduledCurrent = false;
   bool _autoplayAllowed = false;
+  int? _preloadingToken;
+  Future<void> _audioCommands = Future<void>.value();
 
   /// 全屏播放页压在本页之上。`active` 只反映底部 Tab：播放页是盖在同一个
   /// Tab 上的路由，此时 `didUpdateWidget` 不会触发，信息流不会自己停。
@@ -103,6 +112,42 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
 
   /// 信息流此刻是否允许出声：Tab 在前台，且没有全屏播放页盖着。
   bool get _canPlay => widget.active && !_playerOpen;
+
+  // 切页时先收回旧播放器的声音，再让当前页出声。
+  Future<void> _queueAudio(Future<void> Function() command) {
+    return _audioCommands = _audioCommands.then((_) => command()).catchError(
+      (Object error, StackTrace stack) {
+        _logFeedFailure(PlayerOpenFailure.exception);
+      },
+    );
+  }
+
+  Future<void> _retire(_FeedMedia? media) =>
+      media == null ? Future<void>.value() : _queueAudio(media.dispose);
+
+  bool _ownsAudio(_FeedMedia media) =>
+      mounted &&
+      _canPlay &&
+      _autoplayAllowed &&
+      identical(_current, media) &&
+      media.ready &&
+      _currentDrama()?.id == media.dramaId;
+
+  Future<void> _playCurrent(_FeedMedia media) => _queueAudio(() async {
+    if (!_ownsAudio(media)) return;
+    await media.player.setVolume(_muted ? 0 : 100);
+    if (_ownsAudio(media)) {
+      await media.player.play();
+    }
+  });
+
+  Future<void> _pause(_FeedMedia? media) async {
+    await _queueAudio(() async {
+      if (media == null) return;
+      await media.player.setVolume(0);
+      await media.player.pause();
+    });
+  }
 
   /// 首屏只有一页时静默补一页；置位后不再自动追加，交给滑到底触发。
   bool _prefetchedExtraPage = false;
@@ -118,7 +163,8 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
   /// 用 [defaultTargetPlatform] 而不是 [Platform.isWindows]：widget 测试里也能覆盖。
   bool get _isDesktop =>
       defaultTargetPlatform == TargetPlatform.windows ||
-      defaultTargetPlatform == TargetPlatform.macOS;
+      defaultTargetPlatform == TargetPlatform.macOS ||
+      defaultTargetPlatform == TargetPlatform.linux;
 
   @override
   void initState() {
@@ -132,8 +178,8 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     _loadToken++;
-    unawaited(_current?.dispose());
-    unawaited(_next?.dispose());
+    unawaited(_retire(_current));
+    unawaited(_retire(_next));
     _controller.dispose();
     super.dispose();
   }
@@ -204,13 +250,18 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
         unawaited(_ensureCurrent(drama));
       }
     } else if (!widget.active && oldWidget.active) {
-      _current?.player.pause();
+      _loadToken++;
+      _loading = false;
       final _FeedMedia? preload = _next;
       _next = null;
-      unawaited(preload?.dispose());
-      if (mounted) {
-        setState(() {});
+      final _FeedMedia? current = _current;
+      if (current?.ready == true) {
+        unawaited(_pause(current));
+      } else {
+        _current = null;
+        unawaited(_retire(current));
       }
+      unawaited(_retire(preload));
     }
   }
 
@@ -264,17 +315,18 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
   Future<void> _ensureCurrent(Drama drama) async {
     if (!_canPlay ||
         !_autoplayAllowed ||
+        _currentDrama()?.id != drama.id ||
         _failed.contains(drama.id)) {
       return;
     }
     if (_current?.dramaId == drama.id && _current!.ready) {
-      _current!.player.setVolume(_muted ? 0 : 100);
-      _current!.player.play();
+      unawaited(_playCurrent(_current!));
       if (_next == null) {
         unawaited(_preloadNext());
       }
       return;
     }
+    if (_loading && _current?.dramaId == drama.id) return;
     final int token = ++_loadToken;
     _loading = true;
     final _FeedMedia? oldCurrent = _current;
@@ -284,12 +336,15 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     if (mounted) {
       setState(() {});
     }
-    await oldCurrent?.dispose();
-    await oldNext?.dispose();
+    final Future<void> stoppedCurrent = _retire(oldCurrent);
+    final Future<void> stoppedNext = _retire(oldNext);
+    await stoppedCurrent;
+    await stoppedNext;
+    if (!mounted || token != _loadToken) return;
 
     final _FeedMedia? media = await _prepareMedia(drama);
     if (!mounted || token != _loadToken || !widget.active) {
-      await media?.dispose();
+      if (media != null) await media.dispose();
       return;
     }
     if (media == null) {
@@ -307,23 +362,23 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     if (mounted) {
       setState(() {});
     }
-    final bool ok = await _openMedia(media, autoplay: true);
+    final bool ok = await _openMedia(media);
     if (!mounted || token != _loadToken || !widget.active) {
-      _current = null;
-      await media.dispose();
+      await _retire(media);
       return;
     }
     _loading = false;
     if (!ok) {
       _current = null;
       _failed.add(drama.id);
-      await media.dispose();
+      await _retire(media);
       if (mounted) {
         setState(() {});
       }
       return;
     }
     media.ready = true;
+    unawaited(_playCurrent(media));
     if (mounted) {
       setState(() {});
     }
@@ -337,7 +392,10 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
   }
 
   Future<void> _preloadNext() async {
-    if (!_canPlay || !_autoplayAllowed || _loading) {
+    if (!_canPlay ||
+        !_autoplayAllowed ||
+        _loading ||
+        _preloadingToken == _loadToken) {
       return;
     }
     final int nextIndex = _index + 1;
@@ -354,6 +412,15 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
       return;
     }
     final int token = _loadToken;
+    _preloadingToken = token;
+    try {
+      await _loadPreload(next, token);
+    } finally {
+      if (_preloadingToken == token) _preloadingToken = null;
+    }
+  }
+
+  Future<void> _loadPreload(Drama next, int token) async {
     final _FeedMedia? media = await _prepareMedia(
       next,
       role: PlayerRole.preload,
@@ -366,28 +433,25 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
       _failed.add(next.id);
       return;
     }
-    final _FeedMedia? old = _next;
     _next = media;
     if (mounted) {
       setState(() {});
     }
-    final bool ok = await _openMedia(media, autoplay: false);
+    final bool ok = await _openMedia(media);
     if (!mounted || token != _loadToken || !widget.active) {
-      _next = null;
-      await media.dispose();
+      await _retire(media);
       return;
     }
     if (!ok) {
       _next = null;
       _failed.add(next.id);
-      await media.dispose();
+      await _retire(media);
       if (mounted) {
         setState(() {});
       }
       return;
     }
     media.ready = true;
-    await old?.dispose();
     if (mounted) {
       setState(() {});
     }
@@ -486,14 +550,15 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     );
   }
 
-  Future<bool> _openMedia(
-    _FeedMedia media, {
-    required bool autoplay,
-  }) async {
+  bool _isAttached(_FeedMedia media) =>
+      mounted && (identical(_current, media) || identical(_next, media));
+
+  Future<bool> _openMedia(_FeedMedia media) async {
     try {
       // 页面已先挂上 Video/Surface，再 open。
       await WidgetsBinding.instance.endOfFrame;
       await Future<void>.delayed(const Duration(milliseconds: 250));
+      if (!_isAttached(media)) return false;
       if (media.bundle.hasKey) {
         await (media.player.platform as dynamic).setProperty(
           'demuxer-lavf-o',
@@ -505,6 +570,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
         kCdnUserAgent,
       );
       await media.player.setVolume(0);
+      if (!_isAttached(media)) return false;
       await media.player.open(Media(media.stream.url), play: false);
       bool rendered = true;
       await media.controller?.waitUntilFirstFrameRendered.timeout(
@@ -519,17 +585,8 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
         });
         return false;
       }
-      // 开流要等一帧再等 250ms，期间用户可能已经点进播放页或切走了 Tab：
-      // 这里重新判一次，被叫停就只开画面不出声。
-      if (autoplay && _canPlay) {
-        await media.player.setVolume(_muted ? 0 : 100);
-        await media.player.play();
-      } else {
-        await media.player.pause();
-        await media.player.setVolume(0);
-      }
       media.probe?.note('player_opened', <String, Object>{
-        'autoplay': autoplay,
+        'autoplay': identical(_current, media) && _canPlay,
         'encrypted': media.bundle.hasKey,
       });
       return true;
@@ -563,13 +620,13 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
       _current = promoted;
       _next = null;
       _loadToken++;
+      _loading = false;
       promoted.probe?.setRole(PlayerRole.main);
       if (mounted) {
         setState(() {});
       }
-      unawaited(old?.dispose());
-      promoted.player.setVolume(_muted ? 0 : 100);
-      promoted.player.play();
+      unawaited(_retire(old));
+      unawaited(_playCurrent(promoted));
       unawaited(_preloadNext());
       return;
     }
@@ -578,29 +635,31 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     unawaited(_ensureCurrent(drama));
   }
 
-  void _togglePlay() {
+  void _togglePlay(Drama drama) {
+    if (!_canPlay || _currentDrama()?.id != drama.id) return;
     final _FeedMedia? media = _current;
-    if (media == null) {
-      final Drama? drama = _currentDrama();
-      if (drama != null && _autoplayAllowed) {
+    if (media?.ready != true) {
+      if (!_loading && _autoplayAllowed) {
         // 手动点画面时允许对失败的剧再试一次。
         _failed.remove(drama.id);
         unawaited(_ensureCurrent(drama));
       }
       return;
     }
-    if (media.player.state.playing) {
-      unawaited(media.player.pause());
-    } else {
-      unawaited(media.player.play());
-    }
-    if (mounted) {
-      setState(() {});
-    }
+    final _FeedMedia ready = media!;
+    unawaited(_queueAudio(() async {
+      if (!_ownsAudio(ready)) return;
+      if (ready.player.state.playing) {
+        await ready.player.pause();
+      } else {
+        await ready.player.setVolume(_muted ? 0 : 100);
+        if (_ownsAudio(ready)) await ready.player.play();
+      }
+    }));
   }
 
   Future<void> _openFull(Drama drama) async {
-    if (_playerOpen) {
+    if (!_canPlay || _currentDrama()?.id != drama.id) {
       return;
     }
     // 真实 feed 的 Drama.episodes 常为 0；用已解析到的分集数补齐，
@@ -612,7 +671,11 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     // 播放页盖住本页期间信息流一律不出声：预览可能还在解析 / 开流，
     // 只在点按当下 pause 一次挡不住随后完成的自动播放。
     _playerOpen = true;
-    unawaited(_current?.player.pause());
+    await _pause(_current);
+    if (!mounted || !widget.active) {
+      _playerOpen = false;
+      return;
+    }
     final bool closedBySleepTimer = await openPlayer(
       context,
       target,
@@ -654,11 +717,16 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
 
   void _toggleMute() {
     setState(() => _muted = !_muted);
-    unawaited(_current?.player.setVolume(_muted ? 0 : 100));
+    final _FeedMedia? media = _current;
+    if (media == null) return;
+    unawaited(_queueAudio(() async {
+      if (_ownsAudio(media)) await media.player.setVolume(_muted ? 0 : 100);
+    }));
   }
 
   void _shuffle() {
     _loadToken++;
+    _loading = false;
     final _FeedMedia? oldCurrent = _current;
     final _FeedMedia? oldNext = _next;
     _current = null;
@@ -670,8 +738,8 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
     _hasMore = false;
     _loadingMore = false;
     _prefetchedExtraPage = false;
-    unawaited(oldCurrent?.dispose());
-    unawaited(oldNext?.dispose());
+    unawaited(_retire(oldCurrent));
+    unawaited(_retire(oldNext));
     _index = 0;
     ref.invalidate(homeFeedProvider(_feedKey));
     if (_controller.hasClients) {
@@ -692,6 +760,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
       final List<Drama>? after = next.value?.items;
       if (before != after) {
         _loadToken++;
+        _loading = false;
         final _FeedMedia? oldCurrent = _current;
         final _FeedMedia? oldNext = _next;
         _current = null;
@@ -703,8 +772,8 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
         _hasMore = false;
         _loadingMore = false;
         _prefetchedExtraPage = false;
-        unawaited(oldCurrent?.dispose());
-        unawaited(oldNext?.dispose());
+        unawaited(_retire(oldCurrent));
+        unawaited(_retire(oldNext));
       }
     });
 
@@ -769,7 +838,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen> {
                     controller: media?.controller,
                     ready: media?.ready ?? false,
                     isLast: page == total - 1,
-                    onTogglePlay: _togglePlay,
+                    onTogglePlay: () => _togglePlay(drama),
                     onOpenFull: () => _openFull(drama),
                   );
                 },
