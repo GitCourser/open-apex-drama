@@ -417,7 +417,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   ModalRoute<Object?>? _route;
   bool _handleKeyEvent(KeyEvent event) {
     // 桌面：→ 键由长按判定独占处理（点按快进 / 长按临时倍速）。
-    if (!_isMobilePlatform && _handleArrowRight(event)) {
+    // 用真正的桌面判定：电视也是 Android，屏幕宽时 _isMobilePlatform 为
+    // false，若按「非移动端」当桌面，电视遥控器的 → 会被这里抢去快进。
+    if (_isDesktopPlatform && _handleArrowRight(event)) {
       return true;
     }
     // 其余按键只响应按下；KeyUp 不处理——否则按下切一次、松开又切一次，
@@ -2601,7 +2603,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       },
     };
     // 控制栏可见时方向键归焦点系统（在控制栏内部走位），不再抢来切集/快进。
-    if (!_controlsVisible) {
+    // 桌面键盘保留 master 的快捷键：鼠标用户不靠方向键走焦点。
+    if (!_controlsVisible || _isDesktopPlatform) {
       bindings[const SingleActivator(LogicalKeyboardKey.arrowUp)] =
           _playPrevious;
       bindings[const SingleActivator(LogicalKeyboardKey.pageUp)] = _playPrevious;
@@ -2610,8 +2613,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       bindings[const SingleActivator(LogicalKeyboardKey.arrowLeft)] =
           () => _seekBy(-_keyboardSeekStep);
       // 桌面 → 由 [_handleArrowRight] 独占（点按快进 / 长按临时倍速）；
-      // 移动端（含电视）没有那套桌面硬件处理，快进仍走这里。
-      if (_isMobilePlatform) {
+      // 手机 / 电视没有那套桌面硬件处理，快进仍走这里。
+      if (!_isDesktopPlatform) {
         bindings[const SingleActivator(LogicalKeyboardKey.arrowRight)] =
             () => _seekBy(_keyboardSeekStep);
       }
