@@ -114,7 +114,8 @@ Future<bool> openPlayer(
 /// 原生窗口）。
 ///
 /// 桌面键盘快捷键（CallbackShortcuts 挂在本页范围，随路由销毁失效）：
-/// ↑/PgUp 上一集、↓/PgDn 下一集、空格 播放/暂停、←/→ 快退/快进、
+/// ↑/PgUp 上一集、↓/PgDn 下一集、空格 播放/暂停、← 快退、
+/// → 点按快进 / 长按临时倍速（松手恢复，见 [_handleArrowRight]）、
 /// M 静音切换、F 全屏切换（Windows 为窗口全屏）、Esc 全屏中退出全屏。
 ///
 /// 支持多档清晰度切换（dispose 重建整条链路，避免 Surface 复用黑屏）
@@ -322,7 +323,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   /// 旧启动会把已经开播的画面覆盖成错误态（表现为有声音、没画面、还挂着报错）。
   int _bootToken = 0;
 
-  /// 长按画面：临时切到 [_activeHoldRate] 倍速，松手恢复用户原倍速。
+  /// 长按画面（移动端）/ 长按 → 键（桌面）：临时切到 [_activeHoldRate]
+  /// 倍速，松手恢复用户原倍速。桌面点按 → 照旧快进 5 秒。
   /// 快进/快退由左右滑动与键盘 ←/→ 承担，长按不再做 10 秒步进。
   bool _holdSpeedActive = false;
   static const double _holdRate = 2.0;
@@ -334,6 +336,59 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   /// 桌面 ←/→ 单次快进/快退的步长。
   static const Duration _keyboardSeekStep = Duration(seconds: 5);
+
+  /// 桌面长按 → 键：按住超过该时长进入临时倍速；松手时不足该时长
+  /// 视为「点按」，照旧快进 5 秒（[_keyboardSeekStep]）。
+  static const Duration _keyboardHoldThreshold = Duration(milliseconds: 450);
+
+  /// 长按 → 键的判定计时器。← 键与移动端行为不变。
+  Timer? _arrowRightHoldTimer;
+
+  /// 桌面 → 键按下/松开的统一判定：点按 = 快进，长按 = 临时倍速。
+  /// 只在这里处理 →，CallbackShortcuts 不再挂 →（见 [_shortcutBindings]），
+  /// 否则按住期间的自动重复会把快进打成一串。
+  bool _handleArrowRight(KeyEvent event) {
+    if (event.logicalKey != LogicalKeyboardKey.arrowRight) {
+      return false;
+    }
+    // 弹层（选集/清晰度/倍速）是独立路由，打开时 → 不归本页管，
+    // 与 CallbackShortcuts 的暂停语义保持一致。
+    final ModalRoute<Object?>? route = _route;
+    if (route == null || !route.isCurrent) {
+      // 长按途中被弹层打断：计时取消、倍速复位，KeyUp 也别再补快进。
+      _arrowRightHoldTimer?.cancel();
+      _arrowRightHoldTimer = null;
+      if (_holdSpeedActive) {
+        _stopHoldSpeed();
+      }
+      return false;
+    }
+    if (event is KeyRepeatEvent) {
+      return true; // 长按的系统自动重复，忽略。
+    }
+    if (event is KeyDownEvent) {
+      if (_arrowRightHoldTimer != null) {
+        return true; // 已有一轮未结算的按下，忽略。
+      }
+      _arrowRightHoldTimer = Timer(_keyboardHoldThreshold, () {
+        _arrowRightHoldTimer = null;
+        _startHoldSpeed();
+      });
+      return true;
+    }
+    if (event is KeyUpEvent) {
+      _arrowRightHoldTimer?.cancel();
+      _arrowRightHoldTimer = null;
+      if (_holdSpeedActive) {
+        _stopHoldSpeed();
+      } else {
+        // 按住时长未过阈值：点按语义，快进一步。
+        _seekBy(_keyboardSeekStep);
+      }
+      return true;
+    }
+    return false;
+  }
 
   /// 左右滑调进度：拖动中持续更新目标位置（整屏宽 = 整集时长），
   /// 松手提交 seek。
@@ -354,7 +409,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   /// 都切播放。仅在播放页路由处于栈顶时接管。
   ModalRoute<Object?>? _route;
   bool _handleKeyEvent(KeyEvent event) {
-    // 只响应按下；KeyUp 不处理——否则按下切一次、松开又切一次，
+    // 桌面：→ 键由长按判定独占处理（点按快进 / 长按临时倍速）。
+    if (!_isMobilePlatform && _handleArrowRight(event)) {
+      return true;
+    }
+    // 其余按键只响应按下；KeyUp 不处理——否则按下切一次、松开又切一次，
     // 表现为「短暂切状态然后切回来」。
     if (event is! KeyDownEvent) {
       return false;
@@ -1037,6 +1096,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       _cast = null;
     }
     HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
+    _arrowRightHoldTimer?.cancel();
     _controlsHideTimer?.cancel();
     _pendingControlsReveal?.cancel();
     _autoAdvanceTimeout?.cancel();
@@ -2482,8 +2542,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       const SingleActivator(LogicalKeyboardKey.pageDown): _playNext,
       const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
           _seekBy(-_keyboardSeekStep),
-      const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
-          _seekBy(_keyboardSeekStep),
+      // → 不挂在这里：交给 [_handleArrowRight] 做点按/长按二义判定。
       const SingleActivator(LogicalKeyboardKey.keyM): _toggleMute,
       const SingleActivator(LogicalKeyboardKey.keyF): _toggleFullscreen,
       // Esc：全屏中退出全屏（桌面惯例）；非全屏时不抢按键。
