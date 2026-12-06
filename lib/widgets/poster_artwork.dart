@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 
 import '../models/drama.dart';
@@ -145,14 +146,24 @@ class _CoverImageState extends State<_CoverImage> {
     }, onError: (Object error) {});
   }
 
-  /// 原解码失败后的一次性回退：仅 Windows 且文件确为 HEIC 时才调包内解码。
+  /// 原解码失败后的一次性回退：仅 Windows / Linux 且文件确为 HEIC 时才调
+  /// 包内解码。
   Future<void> _scheduleFallback(File file) async {
     if (_fallbackStarted || !mounted) {
       return;
     }
     _fallbackStarted = true;
     final int gen = _generation;
-    if (!isHeicFallbackPlatform() || !await fileLooksLikeHeic(file.path)) {
+    if (!isHeicFallbackPlatform()) {
+      return;
+    }
+    if (!await fileLooksLikeHeic(file.path)) {
+      // 原解码失败但文件不是 HEIC（真损坏 / 非该格式）：维持渐变占位。
+      // 排查时这行能区分「没走回退」与「回退解码失败」。
+      if (kDebugMode) {
+        debugPrint('[heic-fallback] 文件头不是 HEIC，跳过包内解码：'
+            '${file.path}');
+      }
       return;
     }
     if (!mounted || gen != _generation) {
@@ -214,7 +225,7 @@ class _CoverImageState extends State<_CoverImage> {
       fit: BoxFit.cover,
       alignment: Alignment.topCenter,
       // CDN 签名 URL 失效、断网且无缓存、缓存目录不可用：静默回落渐变占位。
-      // Windows 上原解码失败且文件确为 HEIC 时，改走包内 libheif。
+      // Windows / Linux 上原解码失败且文件确为 HEIC 时，改走包内 libheif。
       errorBuilder: (_, _, _) {
         _scheduleFallback(file);
         return const SizedBox.shrink();

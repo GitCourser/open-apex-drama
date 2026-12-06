@@ -127,3 +127,21 @@ if(NOT CMAKE_BUILD_TYPE MATCHES "Debug")
   install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
     COMPONENT Runtime)
 endif()
+
+# HEIC 封面回退：随包分发纯解码 libheif / libde265、heifshim 与 LGPL-3.0 许可。
+# Linux 引擎不带 HEIF 解码器，原解码失败且文件确为 HEIC 时用它们兜底；
+# 构建开关与 Windows 共用 tool/build_heic_dlls.md。
+#
+# libheifshim.so 以 $ORIGIN 作 RUNPATH，按 SONAME 找同目录的 libheif.so.1，
+# 后者同样按 SONAME 找 libde265.so.0——三个文件必须进同一个 lib/ 目录，
+# 文件名也不能改（DT_NEEDED 写死的是带版本号的名字）。
+set(HEIC_SO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/heic_so")
+if(EXISTS "${HEIC_SO_DIR}/libheifshim.so")
+  install(FILES "${HEIC_SO_DIR}/libheifshim.so"
+    "${HEIC_SO_DIR}/libheif.so.1" "${HEIC_SO_DIR}/libde265.so.0"
+    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
+  if(EXISTS "${HEIC_SO_DIR}/licenses")
+    install(DIRECTORY "${HEIC_SO_DIR}/licenses"
+      DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
+  endif()
+endif()
