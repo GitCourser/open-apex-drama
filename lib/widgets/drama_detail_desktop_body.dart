@@ -22,6 +22,7 @@ class DramaDetailDesktopBody extends StatefulWidget {
     required this.fallbackEpisodes,
     required this.selectedEpisode,
     required this.onSelectEpisode,
+    this.onDownloadEpisode,
     required this.seasons,
     required this.selectedSeasonIndex,
     required this.onSelectSeason,
@@ -36,6 +37,9 @@ class DramaDetailDesktopBody extends StatefulWidget {
   final int fallbackEpisodes;
   final int selectedEpisode;
   final ValueChanged<int> onSelectEpisode;
+
+  /// 长按集号触发下载该集；为空时不响应长按。
+  final void Function(EpisodeInfo episode)? onDownloadEpisode;
   final List<SeasonInfo> seasons;
   final int selectedSeasonIndex;
   final ValueChanged<int> onSelectSeason;
@@ -113,6 +117,8 @@ class _DramaDetailDesktopBodyState extends State<DramaDetailDesktopBody> {
             onLocateCurrent: () =>
                 setState(() => _syncRangeToEpisode(widget.selectedEpisode)),
             onSelectEpisode: widget.onSelectEpisode,
+            onDownloadEpisode: widget.onDownloadEpisode,
+            episodes: widget.episodes,
           ),
         ),
       ],
@@ -349,6 +355,8 @@ class _RightEpisodePanel extends StatelessWidget {
     required this.onSelectRange,
     required this.onLocateCurrent,
     required this.onSelectEpisode,
+    this.onDownloadEpisode,
+    this.episodes,
   });
 
   final int totalCount;
@@ -362,6 +370,10 @@ class _RightEpisodePanel extends StatelessWidget {
   final ValueChanged<int> onSelectRange;
   final VoidCallback onLocateCurrent;
   final ValueChanged<int> onSelectEpisode;
+
+  /// 长按集号触发下载该集；为空时不响应长按。
+  final void Function(EpisodeInfo episode)? onDownloadEpisode;
+  final List<EpisodeInfo>? episodes;
 
   @override
   Widget build(BuildContext context) {
@@ -523,6 +535,15 @@ class _RightEpisodePanel extends StatelessWidget {
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
                         onTap: () => onSelectEpisode(ep),
+                        onLongPress: () {
+                          final List<EpisodeInfo>? list = episodes;
+                          if (onDownloadEpisode == null ||
+                              list == null ||
+                              ep - 1 >= list.length) {
+                            return;
+                          }
+                          onDownloadEpisode!(list[ep - 1]);
+                        },
                         child: Center(
                           child: Text(
                             '$ep',

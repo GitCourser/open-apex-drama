@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show Platform;
+import 'dart:io' show File, Platform;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -25,6 +25,10 @@ import '../models/series_detail.dart';
 import '../player/player_environment.dart';
 import '../player/sleep_timer.dart';
 import '../player/video_output.dart';
+import '../download/download_paths.dart';
+
+import '../providers/download_providers.dart';
+import '../services/download/download_store.dart';
 import '../services/dlna/cast_controller.dart';
 import '../services/dlna/cast_queue.dart';
 import '../services/dlna/cast_media.dart';
@@ -55,11 +59,15 @@ Future<bool> openPlayer(
   int episodeNumber = 1,
   bool assumePlayable = false,
   PlayerEnvironment environment = PlayerEnvironment.live,
+  String? localEpisodeId,
 }) async {
   // 预约中 / 未开播的剧集没有分集，分集接口会返回空结果，SDK 会把它当成
   // 「匿名设备受限」报错（实测多季剧的新一季显示"全0集"）。在这里直接拦住。
   // 看剧流已经实际播放过第一集，可使用 assumePlayable 跳过该兜底。
-  if (!assumePlayable && drama.episodes <= 0) {
+  // 带 localEpisodeId 的离线播放不查分集接口，跳过该兜底。
+  if (!assumePlayable &&
+      localEpisodeId == null &&
+      drama.episodes <= 0) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(const SnackBar(content: Text('该剧暂未开播，敬请期待')));
@@ -79,6 +87,7 @@ Future<bool> openPlayer(
               drama: drama,
               episodeNumber: episodeNumber,
               environment: environment,
+              localEpisodeId: localEpisodeId,
             );
           },
       transitionsBuilder:
@@ -115,10 +124,15 @@ class PlayerScreen extends ConsumerStatefulWidget {
     required this.drama,
     this.episodeNumber = 1,
     this.environment = PlayerEnvironment.live,
+    this.localEpisodeId,
   });
 
   final Drama drama;
   final int episodeNumber;
+
+  /// 下载页冷启动离线播放用的入口：指定这一集的 episodeId，分集列表拉不到
+  /// 时按它找本地文件直接播（下一集等在线功能仍不可用，属预期降级）。
+  final String? localEpisodeId;
 
   /// 播放器依赖：时钟与播放器工厂。widget 测试没有 media_kit 的原生库，
   /// 用它注入假播放器和假时钟。
@@ -1194,7 +1208,27 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     });
     try {
       final PlaybackRepository repo = ref.read(playbackRepositoryProvider);
-      final List<EpisodeInfo> episodes = await repo.episodes(_seriesId);
+      List<EpisodeInfo> episodes;
+      try {
+        episodes = await repo.episodes(_seriesId);
+      } catch (_) {
+        // 离线兜底：下载页带着 localEpisodeId 冷启动时，分集列表拉不到，
+        // 用占位分集直接走本地文件；确实没有本地文件则按原样报错。
+        final PlaybackBundle? local =
+            _localBundleIfDownloaded(_seriesId, widget.localEpisodeId ?? '');
+        if (widget.localEpisodeId == null || local == null) {
+          rethrow;
+        }
+        episodes = <EpisodeInfo>[
+          EpisodeInfo(
+            id: widget.localEpisodeId!,
+            seriesId: _seriesId,
+            number: _episode,
+            title: '',
+            playable: true,
+          ),
+        ];
+      }
       if (superseded()) {
         return; // 已有更新的启动在跑，旧结果丢弃。
       }
@@ -1229,20 +1263,28 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         cached = null;
         usedCachedBundle = false;
       }
-      final PlaybackBundle bundle =
-          cached ?? await repo.resolveForPlayback(episode.id);
+      // 已下载的集直接放本地文件：不消耗解析额度，断网也能播（连 resolve
+      // 都省掉——resolve 本身要联网，离线时会抛）。
+      final PlaybackBundle? localBundle =
+          _localBundleIfDownloaded(_seriesId, episode.id);
+      final PlaybackBundle bundle = localBundle ??
+          (cached ?? await repo.resolveForPlayback(episode.id));
+      final PlaybackBundle effective =
+          localBundle ??
+          bundle;
       if (superseded()) {
         return; // 页面已退出或已被更新的启动取代：不再 open，避免覆盖现场。
       }
-      _bundle = bundle;
-      final StreamInfo chosen = _pickStream(bundle, stream);
+      _bundle = effective;
+      final StreamInfo chosen = _pickStream(effective, stream);
       if (chosen.url.isEmpty) {
         throw StateError('没有可用播放地址');
       }
       // issue #8：全部清晰度都是 bytevc2 时 mpv 无法解码（画面黑屏但
       // 弹幕正常）。重解析与换设备的重试已收进仓库的 resolveForPlayback，
       // 这里只负责在仍然失败时给出明确原因，而不是黑屏。
-      if (bundle.allUndecodable) {
+      if (!effective.streams.first.url.startsWith('file:') &&
+          effective.allUndecodable) {
         if (mounted) {
           _probe?.note('player_open_failure', <String, Object>{
             'failure': PlayerOpenFailure.unsupported,
@@ -1291,18 +1333,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
       // 加密流：内容密钥交给 ffmpeg 解复用层（解密后编码器收到明文）。
       // 每次重建 / 切流后都必须重设，否则黑屏或无声。
-      if (bundle.hasKey) {
+      if (effective.hasKey) {
         await (player.platform as dynamic).setProperty(
           'demuxer-lavf-o',
-          'decryption_key=${bundle.contentKeyHex}',
+          'decryption_key=${effective.contentKeyHex}',
         );
       }
-      // 官方 UA：mpv 默认 UA 拉视频 CDN 会被拒（W2 Windows 实测 + POC
-      // 结论），open 前设置（媒体网络层每次 open 重置）。
-      await (player.platform as dynamic).setProperty(
-        'user-agent',
-        kCdnUserAgent,
-      );
+      // 本地文件不走 CDN，UA 无所谓；线上流必须带官方 UA（见下）。
+      if (!effective.streams.first.url.startsWith('file:')) {
+        await (player.platform as dynamic).setProperty(
+          'user-agent',
+          kCdnUserAgent,
+        );
+      }
       await player.open(Media(chosen.url));
 
       // 确保声音开启（部分设备/模拟器默认音量或静音状态会继承系统设置）。
@@ -1404,6 +1447,37 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         });
       }
     }
+  }
+
+  /// 已下载则返回只含本地文件的假 bundle（成品是已解密 MP4）；未下载返回
+  /// null。纯同步探测（目录列表缓存在内存、existsSync 不进事件循环），
+  /// widget 测试的 fake async 里也能安全调用。
+  PlaybackBundle? _localBundleIfDownloaded(
+    String dramaId,
+    String episodeId,
+  ) {
+    try {
+      for (final String root in DownloadPaths.knownRootsSync()) {
+        final String path =
+            DownloadStore.episodePath(root, dramaId, episodeId);
+        final File file = File(path);
+        if (file.existsSync()) {
+          return PlaybackBundle(
+            episodeId: episodeId,
+            streams: <StreamInfo>[
+              StreamInfo(
+                definition: '已下载',
+                url: Uri.file(path).toString(),
+                backupUrl: '',
+              ),
+            ],
+          );
+        }
+      }
+    } catch (_) {
+      // 文件系统探测失败按未下载处理，走线上解析。
+    }
+    return null;
   }
 
   /// 从 bundle 里挑出要播放的流：优先显式指定的档位，其次用户最近
@@ -2030,6 +2104,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   /// 移动端播放设置：右栏「设置」和长按中间共用同一入口。
   void _showPlayerActions() {
+    final (String label, bool done) = _downloadStateOf(_currentEpisodeId);
     showPlayerActionsSheet(
       context,
       autoPlay: _autoPlay,
@@ -2046,7 +2121,65 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       qualityLabel: _currentStream?.definition ?? '',
       onQuality: _showQualitySheet,
       onDanmakuSettings: () => showDanmakuSettings(context),
+      downloadLabel: label,
+      downloadDone: done,
+      onDownload: done ? null : () => _downloadCurrentEpisode(),
     );
+  }
+
+  /// 当前集的 episodeId（boot 时由服务端回填；本地兜底时是本地集 id）。
+  String get _currentEpisodeId => _resolvedEpisodeId;
+
+  /// 桌面顶栏下载按钮的状态（每次 build 读一次，避免重复扫描）。
+  bool get _downloadDoneNow => _downloadStateOf(_currentEpisodeId).$2;
+  String get _downloadLabelNow => _downloadStateOf(_currentEpisodeId).$1;
+
+  /// 当前集的下载状态文案；已下载或已在队列中返回 (label, true)。
+  (String, bool) _downloadStateOf(String episodeId) {
+    if (episodeId.isEmpty) {
+      return ('本集还没准备好', true);
+    }
+    final DownloadSnapshot? snapshot =
+        ref.read(downloadStoreProvider).value;
+    if (snapshot != null && snapshot.hasEpisode(_seriesId, episodeId)) {
+      return ('已下载', true);
+    }
+    final DownloadManager manager = ref.read(downloadManagerProvider);
+    if (manager.isQueuedOrRunning(episodeId)) {
+      final double progress = manager.progressOf(episodeId).value;
+      return progress > 0
+          ? ('下载中 ${(progress * 100).toStringAsFixed(0)}%', true)
+          : ('排队下载中', true);
+    }
+    return ('', false);
+  }
+
+  /// 下载当前集（播放设置弹层 / 桌面顶栏入口）。
+  void _downloadCurrentEpisode() {
+    final String episodeId = _currentEpisodeId;
+    if (episodeId.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('这一集还没准备好，稍后再试')),
+      );
+      return;
+    }
+    ref
+        .read(downloadManagerProvider)
+        .enqueue(
+          _activeDrama,
+          EpisodeInfo(
+            id: episodeId,
+            seriesId: _seriesId,
+            number: _episode,
+            title: '',
+            playable: true,
+          ),
+        );
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text('已加入下载：第$_episode 集，可在「我的下载」查看进度')),
+      );
   }
 
   Future<void> _showEpisodes() async {
@@ -3453,6 +3586,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                           ? _openCast
                                           : null,
                                       casting: _cast?.isCasting ?? false,
+                                      // 移动端顶栏不放下载（收进播放设置弹层）。
+                                      onDownload: compactControls
+                                          ? null
+                                          : () => _downloadCurrentEpisode(),
+                                      downloadDone: _downloadDoneNow,
+                                      downloadTooltip: _downloadLabelNow.isEmpty
+                                          ? '下载本集'
+                                          : _downloadLabelNow,
                                     ),
                                   ),
                                   // 播放锁与 Windows 缓存开关放在顶栏下方。
@@ -3836,6 +3977,9 @@ class _PlayerTopBar extends StatelessWidget {
     this.onToggleFullscreen,
     this.onCast,
     this.casting = false,
+    this.onDownload,
+    this.downloadDone = false,
+    this.downloadTooltip = '下载本集',
   });
 
   final Drama drama;
@@ -3858,6 +4002,11 @@ class _PlayerTopBar extends StatelessWidget {
   /// 投屏入口；null 表示当前平台不展示（例如 iOS 未开启实验性开关）。
   final VoidCallback? onCast;
   final bool casting;
+
+  /// 下载入口：null 不展示（移动端收进播放设置弹层）；[downloadDone] 置灰。
+  final VoidCallback? onDownload;
+  final bool downloadDone;
+  final String downloadTooltip;
 
   @override
   Widget build(BuildContext context) {
@@ -3917,6 +4066,15 @@ class _PlayerTopBar extends StatelessWidget {
               tooltip: casting ? '正在投屏' : '投屏',
               onPressed: onCast!,
             ),
+          // 桌面端顶栏放下载按钮（移动端顶栏挤，下载收进播放设置弹层）。
+          if (onDownload != null)
+            _GlassSquareButton(
+              icon: downloadDone
+                  ? Icons.download_done_rounded
+                  : Icons.download_rounded,
+              tooltip: downloadTooltip,
+              onPressed: downloadDone ? null : onDownload,
+            ),
           // 定时关闭：竖屏与宽屏布局都放在顶栏右侧，标题是 Expanded 不会挤溢出。
           SleepTimerEntry(timer: sleepTimer, onTap: onSleepTimer),
           if (showMobileActions) ...<Widget>[
@@ -3944,7 +4102,9 @@ class _GlassSquareButton extends StatelessWidget {
 
   final IconData icon;
   final String tooltip;
-  final VoidCallback onPressed;
+
+  /// 为 null 时按钮置灰不可点（如「已下载」状态下的下载按钮）。
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {

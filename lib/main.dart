@@ -11,6 +11,7 @@ import 'app.dart';
 import 'app_state/appearance.dart';
 import 'app_state/cast_prefs.dart';
 import 'app_state/danmaku_prefs.dart';
+import 'app_state/download_prefs.dart';
 import 'app_state/feed_prefs.dart';
 import 'app_state/playback_prefs.dart';
 import 'app_state/privacy_prefs.dart';
@@ -76,6 +77,7 @@ Future<void> main() async {
   await loadSearchHistory();
   await loadPrivacyPrefs();
   await loadCastPrefs();
+  await loadDownloadPrefs();
   // 先把磁盘里的运行时配置应用上（很快），保证 SDK 客户端创建时已经知道
   // 签名服务地址；网络刷新放到 runApp 之后，不阻塞启动。
   await RuntimeConfig.applyCached();

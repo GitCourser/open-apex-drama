@@ -1,5 +1,8 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 
+import '../app_state/download_prefs.dart';
 import '../data/remote/openhongguo_service.dart';
 import '../services/cover_cache.dart';
 import '../services/runtime_config.dart';
@@ -91,6 +94,45 @@ class _StorageSettingsScreenState extends State<StorageSettingsScreen> {
     await _loadCoverSize();
   }
 
+  Future<void> _pickDownloadDir() async {
+    final Uri? dirUri = await FilePicker.pickDirectory(
+      dialogTitle: '选择下载目录',
+    );
+    if (dirUri == null || !mounted) {
+      return;
+    }
+    final String dir =
+        dirUri.scheme == 'file' ? dirUri.toFilePath() : dirUri.toString();
+    await saveCustomDownloadDir(dir);
+    if (!mounted) {
+      return;
+    }
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('下载目录已改为：$_shorten(dir)')),
+    );
+  }
+
+  Future<void> _resetDownloadDir() async {
+    await saveCustomDownloadDir('');
+    if (!mounted) {
+      return;
+    }
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已恢复默认下载目录')),
+    );
+  }
+
+  static String _shorten(String path) {
+    final List<String> parts = path
+        .replaceAll('\\', '/')
+        .split('/')
+        .where((String part) => part.isNotEmpty)
+        .toList();
+    return parts.length <= 2 ? path : '…/${parts.sublist(parts.length - 2).join('/')}';
+  }
+
   static String _sizeText(int? bytes) {
     if (bytes == null) {
       return '—';
@@ -176,6 +218,50 @@ class _StorageSettingsScreenState extends State<StorageSettingsScreen> {
                         value: _refreshing ? '刷新中…' : null,
                         showDivider: false,
                         onTap: _refreshing ? null : _refreshRuntimeConfig,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  const SettingsSectionTitle(text: '下载'),
+                  SettingsGroup(
+                    children: <Widget>[
+                      ValueListenableBuilder<String>(
+                        valueListenable: customDownloadDirNotifier,
+                        builder: (BuildContext context, String custom, _) {
+                          final bool android =
+                              defaultTargetPlatform == TargetPlatform.android;
+                          final bool ios =
+                              defaultTargetPlatform == TargetPlatform.iOS;
+                          return SettingTile(
+                            icon: Icons.folder_outlined,
+                            title: '下载目录',
+                            value: android || ios
+                                ? '应用私有目录'
+                                : (custom.isEmpty
+                                    ? '默认（视频目录）'
+                                    : _shorten(custom)),
+                            showDivider: !android && !ios,
+                            onTap: android || ios ? null : _pickDownloadDir,
+                          );
+                        },
+                      ),
+                      ValueListenableBuilder<String>(
+                        valueListenable: customDownloadDirNotifier,
+                        builder: (BuildContext context, String custom, _) {
+                          final bool android =
+                              defaultTargetPlatform == TargetPlatform.android;
+                          final bool ios =
+                              defaultTargetPlatform == TargetPlatform.iOS;
+                          if (android || ios || custom.isEmpty) {
+                            return const SizedBox.shrink();
+                          }
+                          return SettingTile(
+                            icon: Icons.restart_alt_rounded,
+                            title: '恢复默认目录',
+                            showDivider: false,
+                            onTap: _resetDownloadDir,
+                          );
+                        },
                       ),
                     ],
                   ),
