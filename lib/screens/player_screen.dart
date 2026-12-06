@@ -4096,6 +4096,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                                 }
                                                 _setVolume(value);
                                               },
+                                              // 桌面音量条聚焦时 → 仍归长按
+                                              // 判定管（issue #88）；电视保留
+                                              // Slider 内建调值。
+                                              onArrowRightHold: _isDesktopPlatform
+                                                  ? _handleArrowRight
+                                                  : null,
                                               speedLabel: _speedLabel,
                                               onSpeed: _showSpeedSheet,
                                               onShowQuality: _showQualitySheet,
@@ -4224,12 +4230,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                       ),
                       // 长按 2x 提示贴顶部居中（不挡画面）；
                       // 左右滑调进度仍用中央指示器。
+                      // 时间接位置流实时刷新：桌面长按动辄几十秒，
+                      // 用 build 时的快照会一直停在长按起点（issue #88）。
                       if (_holdSpeedActive)
                         Align(
                           alignment: Alignment.topCenter,
                           child: Padding(
                             padding: const EdgeInsets.only(top: 104),
-                            child: _SeekIndicator(data: _seekIndicatorData()),
+                            child: StreamBuilder<Duration>(
+                              stream: _player?.stream.position,
+                              initialData: _player?.state.position,
+                              builder: (BuildContext context, _) =>
+                                  _SeekIndicator(data: _seekIndicatorData()),
+                            ),
                           ),
                         ),
                       // 锁定角标独立于遮罩，移动端常驻，Windows 随鼠标活动显示。
@@ -4716,6 +4729,7 @@ class _PlaybackProgress extends StatelessWidget {
     required this.volume,
     required this.onToggleMute,
     required this.onVolumeChanged,
+    this.onArrowRightHold,
     required this.speedLabel,
     required this.onSpeed,
     required this.onShowQuality,
@@ -4738,6 +4752,10 @@ class _PlaybackProgress extends StatelessWidget {
   final double volume;
   final VoidCallback onToggleMute;
   final ValueChanged<double> onVolumeChanged;
+
+  /// 桌面：音量条聚焦时长按 → 的点按/长按判定（[_PlayerScreenState
+  /// ._handleArrowRight]）。传 null（电视端）保持 Slider 内建 ←/→ 调值。
+  final bool Function(KeyEvent event)? onArrowRightHold;
   final String speedLabel;
   final VoidCallback onSpeed;
   final VoidCallback onShowQuality;
@@ -4880,6 +4898,9 @@ class _PlaybackProgress extends StatelessWidget {
                                     thumbColor: Colors.white,
                                   ),
                                   child: _EscapableSlider(
+                                    // 音量条聚焦时长按 → 也归临时倍速管，
+                                    // 不再被 Slider 抢成持续调高音量（issue #88）。
+                                    onArrowRight: onArrowRightHold,
                                     builder: (FocusNode node) => Slider(
                                       focusNode: node,
                                       value: (muted ? 0.0 : volume).clamp(
@@ -5813,12 +5834,24 @@ class _EpisodePick {
 ///
 /// Slider 自己响应 ←/→ 调值是对的，但焦点落在它上面之后 ↑/↓ 也被吞掉，
 /// 遥控器就再也移不出去。这里给 Slider 挂一个自带 [FocusNode.onKeyEvent]
-/// 的节点：事件先到我们手里，把 ↑/↓ 翻译成方向焦点移动，其余照旧交给
-/// Slider（←/→ 调值、OK 无操作）。
+/// 的节点：事件先到我们手里，把 ↑/↓ 翻译成方向焦点移动；桌面上的 →
+/// 可经 [onArrowRight] 转交页面做点按/长按判定，其余照旧交给 Slider
+/// （← 调值、OK 无操作）。
 class _EscapableSlider extends StatefulWidget {
-  const _EscapableSlider({required this.builder});
+  const _EscapableSlider({
+    required this.builder,
+    this.onArrowRight,
+  });
 
   final Widget Function(FocusNode focusNode) builder;
+
+  /// 桌面：→ 键先于 Slider 内建行为处理（返回 true 表示已消费）。
+  ///
+  /// 焦点链先于页面级 HardwareKeyboard 处理器分发（FocusManager 在绑定
+  /// 初始化时就注册了全局处理器，注册顺序在前），Slider 内建方向键行为
+  /// 会把按住 → 抢成持续调值，页面处理器根本收不到，所以必须在焦点
+  /// 节点这一层拦下转交（issue #88）。
+  final bool Function(KeyEvent event)? onArrowRight;
 
   @override
   State<_EscapableSlider> createState() => _EscapableSliderState();
@@ -5831,6 +5864,14 @@ class _EscapableSliderState extends State<_EscapableSlider> {
   );
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    // → 在 KeyDown/KeyRepeat/KeyUp 三种事件上都要拦：交给页面的
+    // 点按/长按二义判定（[_PlayerScreenState._handleArrowRight]）。
+    if (widget.onArrowRight != null &&
+        event.logicalKey == LogicalKeyboardKey.arrowRight) {
+      return widget.onArrowRight!(event)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
     if (event is! KeyDownEvent) {
       return KeyEventResult.ignored;
     }
