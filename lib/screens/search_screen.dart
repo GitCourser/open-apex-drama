@@ -40,11 +40,19 @@ class SearchScreen extends ConsumerStatefulWidget {
   ConsumerState<SearchScreen> createState() => _SearchScreenState();
 }
 
-class _SearchScreenState extends ConsumerState<SearchScreen> {
+class _SearchScreenState extends ConsumerState<SearchScreen>
+    with WidgetsBindingObserver {
   static const Duration _suggestDebounce = Duration(milliseconds: 350);
 
   final TextEditingController _controller = TextEditingController();
   final FocusNode _focusNode = FocusNode();
+
+  /// 上一次输入法是否弹起。
+  ///
+  /// 遥控器/键盘场景下，输入法收起后输入框仍持有焦点，方向键会被它吃掉，
+  /// 导致推荐列表、联想项都选不中。这里监听窗口 insets：输入法从"弹起"
+  /// 变回"收起"时主动 unfocus，把方向键交还给页面。
+  bool _imeVisible = false;
 
   /// 输入框草稿（每次按键都更新）。
   String _draft = '';
@@ -68,10 +76,32 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _debounce?.cancel();
     _focusNode.dispose();
     _controller.dispose();
     super.dispose();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  /// 输入法收起后把焦点还给页面：否则方向键一直被输入框占着，
+  /// 联想/推荐列表一个都选不中。
+  @override
+  void didChangeMetrics() {
+    super.didChangeMetrics();
+    final double keyboard = MediaQueryData.fromView(
+      WidgetsBinding.instance.platformDispatcher.views.first,
+    ).viewInsets.bottom / MediaQuery.of(context).devicePixelRatio;
+    final bool visible = keyboard > 0;
+    if (_imeVisible && !visible && _focusNode.hasFocus) {
+      _focusNode.unfocus();
+    }
+    _imeVisible = visible;
   }
 
   bool get _showResults =>

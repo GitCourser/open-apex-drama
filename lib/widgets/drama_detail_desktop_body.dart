@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/drama.dart';
 import '../models/playback.dart';
@@ -342,7 +343,7 @@ class _FavoritePill extends StatelessWidget {
   }
 }
 
-class _RightEpisodePanel extends StatelessWidget {
+class _RightEpisodePanel extends StatefulWidget {
   const _RightEpisodePanel({
     required this.totalCount,
     required this.isLoading,
@@ -376,18 +377,37 @@ class _RightEpisodePanel extends StatelessWidget {
   final List<EpisodeInfo>? episodes;
 
   @override
+  State<_RightEpisodePanel> createState() => _RightEpisodePanelState();
+}
+
+class _RightEpisodePanelState extends State<_RightEpisodePanel> {
+  /// 遥控器纵向动线：季 → 快捷区间（31-61 之类）→ 选集网格。
+  ///
+  /// 这三块在不同子树里，纯几何遍历经常跨不过去（尤其切季后新渲染的网格），
+  /// 所以显式交接焦点。
+  final FocusNode _firstRangeFocus = FocusNode(debugLabel: 'range.first');
+  final FocusNode _firstGridFocus = FocusNode(debugLabel: 'episode.first');
+
+  @override
+  void dispose() {
+    _firstRangeFocus.dispose();
+    _firstGridFocus.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final AppColors colors = context.colors;
-    final int rangeCount = totalCount <= 0
+    final int rangeCount = widget.totalCount <= 0
         ? 0
-        : ((totalCount - 1) ~/ pageSize) + 1;
+        : ((widget.totalCount - 1) ~/ widget.pageSize) + 1;
     final int safeRange = rangeCount == 0
         ? 0
-        : rangeIndex.clamp(0, rangeCount - 1);
-    final int startEp = safeRange * pageSize + 1;
-    final int endEp = totalCount <= 0
+        : widget.rangeIndex.clamp(0, rangeCount - 1);
+    final int startEp = safeRange * widget.pageSize + 1;
+    final int endEp = widget.totalCount <= 0
         ? 0
-        : ((safeRange + 1) * pageSize).clamp(1, totalCount);
+        : ((safeRange + 1) * widget.pageSize).clamp(1, widget.totalCount);
 
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
@@ -414,10 +434,10 @@ class _RightEpisodePanel extends StatelessWidget {
               ),
               const SizedBox(width: 10),
               Text(
-                totalCount > 0
-                    ? seasons.isNotEmpty
-                        ? '共 $totalCount 集 · 当前第 $selectedEpisode 集 · 点击季名可切换不同季'
-                        : '共 $totalCount 集 · 当前第 $selectedEpisode 集'
+                widget.totalCount > 0
+                    ? widget.seasons.isNotEmpty
+                        ? '共 ${widget.totalCount} 集 · 当前第 ${widget.selectedEpisode} 集 · 点击季名可切换不同季'
+                        : '共 ${widget.totalCount} 集 · 当前第 ${widget.selectedEpisode} 集'
                     : '暂未开播',
                 style: TextStyle(
                   fontSize: 12.5,
@@ -427,7 +447,7 @@ class _RightEpisodePanel extends StatelessWidget {
               const Spacer(),
               if (rangeCount > 1)
                 TextButton(
-                  onPressed: onLocateCurrent,
+                  onPressed: widget.onLocateCurrent,
                   style: TextButton.styleFrom(
                     foregroundColor: colors.accentText,
                     padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -438,25 +458,32 @@ class _RightEpisodePanel extends StatelessWidget {
                 ),
             ],
           ),
-          if (seasons.isNotEmpty) ...<Widget>[
+          if (widget.seasons.isNotEmpty) ...<Widget>[
             const SizedBox(height: 12),
             _DesktopSeasonBar(
-              seasons: seasons,
-              selectedIndex: selectedSeasonIndex,
-              onSelect: onSelectSeason,
+              seasons: widget.seasons,
+              selectedIndex: widget.selectedSeasonIndex,
+              onSelect: widget.onSelectSeason,
+              // ↓ 的去处由季栏自己决定：折叠展开时先走进季卡片网格，
+              // 否则交给区间栏 / 选集网格。≤30 集没有区间栏 → 直接选集。
+              downTarget:
+                  rangeCount > 1 ? _firstRangeFocus : _firstGridFocus,
             ),
           ],
           if (rangeCount > 1) ...<Widget>[
             const SizedBox(height: 12),
-            Wrap(
+            _DownTo(
+              target: _firstGridFocus,
+              child: Wrap(
               spacing: 8,
               runSpacing: 8,
               children: List<Widget>.generate(rangeCount, (int idx) {
-                final int s = idx * pageSize + 1;
-                final int e = ((idx + 1) * pageSize).clamp(1, totalCount);
+                final int s = idx * widget.pageSize + 1;
+                final int e = ((idx + 1) * widget.pageSize).clamp(1, widget.totalCount);
                 final bool active = idx == safeRange;
                 return InkWell(
-                  onTap: () => onSelectRange(idx),
+                  onTap: () => widget.onSelectRange(idx),
+                  focusNode: idx == 0 ? _firstRangeFocus : null,
                   borderRadius: BorderRadius.circular(999),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
@@ -486,15 +513,16 @@ class _RightEpisodePanel extends StatelessWidget {
                   ),
                 );
               }),
+              ),
             ),
           ],
           const SizedBox(height: 16),
-          if (isLoading && totalCount <= 0)
+          if (widget.isLoading && widget.totalCount <= 0)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 28),
               child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
             )
-          else if (totalCount <= 0)
+          else if (widget.totalCount <= 0)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 28),
               child: Center(
@@ -526,7 +554,7 @@ class _RightEpisodePanel extends StatelessWidget {
                   ),
                   itemBuilder: (BuildContext context, int i) {
                     final int ep = startEp + i;
-                    final bool active = ep == selectedEpisode;
+                    final bool active = ep == widget.selectedEpisode;
                     return Material(
                       color: active
                           ? AppTokens.immersiveAccentDeep
@@ -534,15 +562,18 @@ class _RightEpisodePanel extends StatelessWidget {
                       borderRadius: BorderRadius.circular(10),
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
-                        onTap: () => onSelectEpisode(ep),
+                        onTap: () => widget.onSelectEpisode(ep),
+                        focusNode: i == 0 ? _firstGridFocus : null,
                         onLongPress: () {
-                          final List<EpisodeInfo>? list = episodes;
-                          if (onDownloadEpisode == null ||
+                          final List<EpisodeInfo>? list = widget.episodes;
+                          final void Function(EpisodeInfo)? download =
+                              widget.onDownloadEpisode;
+                          if (download == null ||
                               list == null ||
                               ep - 1 >= list.length) {
                             return;
                           }
-                          onDownloadEpisode!(list[ep - 1]);
+                          download(list[ep - 1]);
                         },
                         child: Center(
                           child: Text(
@@ -575,11 +606,15 @@ class _DesktopSeasonBar extends StatefulWidget {
     required this.seasons,
     required this.selectedIndex,
     required this.onSelect,
+    required this.downTarget,
   });
 
   final List<SeasonInfo> seasons;
   final int selectedIndex;
   final ValueChanged<int> onSelect;
+
+  /// 折叠态按 ↓ 的接手方（区间栏 / 选集网格）。
+  final FocusNode downTarget;
 
   @override
   State<_DesktopSeasonBar> createState() => _DesktopSeasonBarState();
@@ -587,6 +622,15 @@ class _DesktopSeasonBar extends StatefulWidget {
 
 class _DesktopSeasonBarState extends State<_DesktopSeasonBar> {
   bool _expanded = false;
+
+  /// 展开后季卡片网格的第一张卡：折叠标题上的 ↓ 先落到它。
+  final FocusNode _firstSeasonFocus = FocusNode(debugLabel: 'season.first');
+
+  @override
+  void dispose() {
+    _firstSeasonFocus.dispose();
+    super.dispose();
+  }
 
   bool _fitsSingleRow(double maxWidth, TextDirection direction) {
     double total = 0;
@@ -616,13 +660,16 @@ class _DesktopSeasonBarState extends State<_DesktopSeasonBar> {
       builder: (BuildContext context, BoxConstraints constraints) {
         final TextDirection direction = Directionality.of(context);
         if (_fitsSingleRow(constraints.maxWidth, direction)) {
-          return Row(
-            children: <Widget>[
-              for (int i = 0; i < widget.seasons.length; i++) ...<Widget>[
-                if (i > 0) const SizedBox(width: 8),
-                _seasonChip(i),
+          return _DownTo(
+            target: widget.downTarget,
+            child: Row(
+              children: <Widget>[
+                for (int i = 0; i < widget.seasons.length; i++) ...<Widget>[
+                  if (i > 0) const SizedBox(width: 8),
+                  _seasonChip(i),
+                ],
               ],
-            ],
+            ),
           );
         }
         return _buildCollapsible(context, constraints.maxWidth);
@@ -669,77 +716,80 @@ class _DesktopSeasonBarState extends State<_DesktopSeasonBar> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Material(
-          color: Colors.white.withValues(alpha: 0.05),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: BorderSide(
-              color: Colors.white.withValues(alpha: 0.10),
-              width: 0.8,
+        _DownTo(
+          target: _expanded ? _firstSeasonFocus : widget.downTarget,
+          child: Material(
+            color: Colors.white.withValues(alpha: 0.05),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(
+                color: Colors.white.withValues(alpha: 0.10),
+                width: 0.8,
+              ),
             ),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () => setState(() => _expanded = !_expanded),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              child: Row(
-                children: <Widget>[
-                  Icon(
-                    Icons.layers_outlined,
-                    size: 16,
-                    color: colors.accentText,
-                  ),
-                  const SizedBox(width: 8),
-                  const Text(
-                    '系列多季',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => setState(() => _expanded = !_expanded),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                child: Row(
+                  children: <Widget>[
+                    Icon(
+                      Icons.layers_outlined,
+                      size: 16,
+                      color: colors.accentText,
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colors.accentSoft,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      '共 ${widget.seasons.length} 季',
+                    const SizedBox(width: 8),
+                    const Text(
+                      '系列多季',
                       style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: colors.accentText,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      current.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.right,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: Colors.white.withValues(alpha: 0.72),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colors.accentSoft,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '共 ${widget.seasons.length} 季',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: colors.accentText,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 4),
-                  Icon(
-                    _expanded
-                        ? Icons.keyboard_arrow_up_rounded
-                        : Icons.keyboard_arrow_down_rounded,
-                    size: 18,
-                    color: Colors.white.withValues(alpha: 0.72),
-                  ),
-                ],
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        current.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: Colors.white.withValues(alpha: 0.72),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      _expanded
+                          ? Icons.keyboard_arrow_up_rounded
+                          : Icons.keyboard_arrow_down_rounded,
+                      size: 18,
+                      color: Colors.white.withValues(alpha: 0.72),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -784,6 +834,7 @@ class _DesktopSeasonBarState extends State<_DesktopSeasonBar> {
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
+                    focusNode: index == 0 ? _firstSeasonFocus : null,
                     onTap: () {
                       widget.onSelect(index);
                       setState(() => _expanded = false);
@@ -833,6 +884,40 @@ class _DesktopSeasonBarState extends State<_DesktopSeasonBar> {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// 把「按 ↓」显式转成"焦点交给另一个节点"。
+///
+/// 遥控器在电视上要求按层级走：季 → 快捷区间 → 选集网格。这三块分别在不同
+/// 子树里，纯几何遍历经常跨不过去（切季后新渲染的网格尤其明显），所以这里
+/// 用 skipTraversal 的包裹层监听子节点的按键冒泡，命中 ↓ 就直接交接焦点。
+class _DownTo extends StatelessWidget {
+  const _DownTo({required this.target, required this.child});
+
+  final FocusNode target;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (FocusNode node, KeyEvent event) {
+        if (event is! KeyDownEvent ||
+            event.logicalKey != LogicalKeyboardKey.arrowDown) {
+          return KeyEventResult.ignored;
+        }
+        // 目标没挂到树上（该分区这一版没渲染，例如只有一页时没有区间栏）
+        // 时不能吞掉按键：交还给默认的几何遍历。
+        if (!target.canRequestFocus || target.context == null) {
+          return KeyEventResult.ignored;
+        }
+        target.requestFocus();
+        return KeyEventResult.handled;
+      },
+      child: child,
     );
   }
 }

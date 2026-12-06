@@ -290,6 +290,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   bool _capturingFrame = false;
   bool _loading = true;
   bool _controlsVisible = true;
+
+  /// 控制栏里的「播放/暂停」按钮。
+  ///
+  /// 遥控器场景下控制栏一出现就把焦点放在它上面：一来有可见的焦点描边，
+  /// 二来方向键能在控制栏内部走位、OK 直接点按，不用再靠"猜"当前在哪。
+  final FocusNode _playButtonFocus =
+      FocusNode(debugLabel: 'player.playPause');
   bool _muted = false;
   bool _isFullscreen = false;
   static const MethodChannel _miniPlayerChannel =
@@ -410,7 +417,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   ModalRoute<Object?>? _route;
   bool _handleKeyEvent(KeyEvent event) {
     // 桌面：→ 键由长按判定独占处理（点按快进 / 长按临时倍速）。
-    if (!_isMobilePlatform && _handleArrowRight(event)) {
+    // 用真正的桌面判定：电视也是 Android，屏幕宽时 _isMobilePlatform 为
+    // false，若按「非移动端」当桌面，电视遥控器的 → 会被这里抢去快进。
+    if (_isDesktopPlatform && _handleArrowRight(event)) {
       return true;
     }
     // 其余按键只响应按下；KeyUp 不处理——否则按下切一次、松开又切一次，
@@ -418,13 +427,30 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     if (event is! KeyDownEvent) {
       return false;
     }
-    if (event.logicalKey != LogicalKeyboardKey.space) {
+    final bool isSpace = event.logicalKey == LogicalKeyboardKey.space;
+    final bool isConfirm =
+        event.logicalKey == LogicalKeyboardKey.select ||
+        event.logicalKey == LogicalKeyboardKey.enter;
+    if (!isSpace && !isConfirm) {
       return false;
     }
     final ModalRoute<Object?>? route = _route;
     if (route == null || !route.isCurrent) {
       return false;
     }
+    // 控制栏可见时「确定」交给焦点上的控件（默认落在播放/暂停按钮上），
+    // 这里不抢，否则又会和按钮的点击各切一次状态。
+    //
+    // 空格例外：它是键盘快捷键，必须始终由这里消费。手机 compact 布局
+    // 底部没有播放/暂停按钮，交给焦点链就再也回不来——暂停后控制层重显，
+    // 焦点无处可落，第二次按空格毫无反应（外接键盘上表现为按一下就播不了）。
+    if (!isSpace && _controlsVisible && !_controlsLocked) {
+      return false;
+    }
+    // 必须在这里消费掉（返回 true）：HardwareKeyboard 的处理器跑在焦点链之前，
+    // 返回 true 后焦点上的按钮就收不到这次「确定」。之前同时在
+    // CallbackShortcuts 里绑了一份，等于一次按键切两次播放状态——于是
+    // 看起来就是「按 OK 暂停了，再按回不来」。
     _togglePlay();
     return true;
   }
@@ -550,14 +576,23 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           defaultTargetPlatform == TargetPlatform.iOS) &&
       MediaQuery.sizeOf(context).shortestSide < 600;
 
+  /// 真正的桌面端。
+  ///
+  /// 不能用 `!_isMobilePlatform` 当作"桌面"：电视也是 Android，但屏幕最短边
+  /// ≥600，会掉进"像桌面"的分支——于是第二路预加载播放器（texture 软解）
+  /// 和片尾截图这些桌面专属逻辑全在电视上跑起来。前者直接导致两路播放器
+  /// 同时出声、CPU 翻倍；后者在 mediacodec_embed 下必然失败，还会每帧重试。
+  bool get _isDesktopPlatform =>
+      defaultTargetPlatform == TargetPlatform.macOS ||
+      defaultTargetPlatform == TargetPlatform.windows ||
+      defaultTargetPlatform == TargetPlatform.linux;
+
   /// 是否启用第二路预加载实现无缝连播。
   ///
   /// 仅桌面且未注入假播放器：widget 测试没有原生解码器，注入的假播放器
   /// 也不该真的多开一路；Android 的 mediacodec_embed 无法共存两路 Surface。
   bool get _seamlessPreloadEnabled =>
-      defaultTargetPlatform != TargetPlatform.android &&
-      !_isMobilePlatform &&
-      widget.environment.platformPlayerFactory == null &&
+      _isDesktopPlatform && widget.environment.platformPlayerFactory == null &&
       _prefetchEnabled;
 
   bool get _prefetchEnabled =>
@@ -772,8 +807,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   /// 片尾前抓一帧，供连播过渡遮挡黑帧；截图失败就维持原样。
   void _maybeCaptureLastFrame(Duration position) {
-    // 遮罩只在桌面端渲染；手机端不必每集片尾都做一次必然失败的截图。
-    if (!mounted || _isMobilePlatform) {
+    // 遮罩只在桌面端渲染；Android（含电视）在 mediacodec_embed 下截图必然失败，
+    // 之前用 !_isMobilePlatform 判断，电视因屏幕够大被判成桌面，于是片尾每帧
+    // 都在尝试截图并失败。
+    if (!mounted || !_isDesktopPlatform) {
       return;
     }
     if (_lastFrame != null ||
@@ -938,6 +975,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   /// Player 上直接 open 新流，Surface 复用可能导致 MediaCodec 初始化
   /// 失败黑屏，因此切档走 dispose → 重建 → 重新 open 的完整链路。
   void _buildPlayer() {
+    // 重建前先把上一路释放掉：之前直接覆盖 _player / _controller / _probe，
+    // 旧的 mpv 实例没人回收，切集几轮之后就是明显的卡顿和内存上涨。
+    final Player? previous = _player;
+    final PlayerProbe? previousProbe = _probe;
     final PlayerBundle bundle = widget.environment.createPlayer(
       videoOutputConfiguration(_outputMode),
       entry: PlayerEntry.playerScreen,
@@ -951,6 +992,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _listenCompleted(player);
     _observeProgress(player);
     _listenPlayerLog(player);
+    if (previous != null && !identical(previous, player)) {
+      unawaited(previous.stop().catchError((Object _) {}).whenComplete(() {
+        unawaited(previous.dispose().catchError((Object _) {}));
+      }));
+      previousProbe?.release();
+    }
   }
 
   /// 音轨/解码诊断：mpv 的报错只在日志里，静默失败时表现为「有画面没声音」。
@@ -1114,6 +1161,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _videoParamsSub?.cancel();
     _danmakuPlaying.dispose();
     _danmakuClock.dispose();
+    _cancelFocusRetry();
+    _pageFocus.dispose();
+    _playButtonFocus.dispose();
     // 探针先于播放器释放：日志的时间线停在真正释放的这一路。
     _probe?.release();
     _probe = null;
@@ -1480,19 +1530,25 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           kCdnUserAgent,
         );
       }
-      if (isLocalFile) {
-        if (superseded()) return;
-        await player.open(Media(chosen.url));
-      } else {
-        if (superseded()) return;
-        try {
-          await player.open(Media(cachedUri?.toString() ?? chosen.url));
-        } catch (_) {
-          if (cachedUri == null || superseded()) rethrow;
-          await _boot(androidAutoAdvance: true, directRetryBundle: bundle);
-          return;
-        }
-        if (superseded()) return;
+      if (superseded()) return;
+      // play:false —— 不能让 open 自己起播。
+      //
+      // open 默认会立刻开始播放：断点续播时先从头响了不到一秒，再 seek 到
+      // 上次位置重新开始，听感就是"同一集播了两遍"。改成开流后静音待命，
+      // 等续播位置 seek 到位再统一起播。
+      try {
+        await player.open(
+          Media(isLocalFile ? chosen.url : cachedUri?.toString() ?? chosen.url),
+          play: false,
+        );
+      } catch (_) {
+        // 本地文件没有缓存地址可退：开流失败直接交给上层报错。
+        if (isLocalFile || cachedUri == null || superseded()) rethrow;
+        await _boot(androidAutoAdvance: true, directRetryBundle: bundle);
+        return;
+      }
+      if (superseded()) return;
+      if (!isLocalFile) {
         _activeHead = cachedUri == null ? null : warmedHead;
         _probe?.note('player_open_path', <String, Object>{
           'episode': episode.number,
@@ -1504,9 +1560,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       await player.setVolume(_muted ? 0 : _volume * 100);
       // 保持用户设置的倍速（切集 / 切清晰度不回落 1.0）。
       await player.setRate(_rate);
-      if (!playWhenReady) {
-        await player.pause();
-      }
       if (resumeFrom > Duration.zero) {
         // open() 只下达加载命令就返回，此时发的 seek 会被 mpv 丢掉：
         // 等拿到时长（流已加载完）再跳。已知时长且短于原进度则钳到结尾。
@@ -1520,6 +1573,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         if (target > Duration.zero) {
           await player.seek(target);
         }
+      }
+      // seek / 倍速设置等待期间可能已经切集，旧请求不能再改变新流的播停态。
+      if (superseded()) return;
+      // 位置就位之后才决定播还是停，避免"先播一瞬再跳"。
+      if (playWhenReady) {
+        await player.play();
+      } else {
+        await player.pause();
       }
       if (superseded()) return;
       _currentStream = chosen;
@@ -2535,17 +2596,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   /// 范围内没有文本输入，弹层（选集/清晰度/倍速）是独立路由，打开时
   /// 焦点随之切走、快捷键自然暂停生效，关闭后回到本页继续。
   Map<ShortcutActivator, VoidCallback> get _shortcutBindings {
-    return <ShortcutActivator, VoidCallback>{
-      const SingleActivator(LogicalKeyboardKey.arrowUp): _playPrevious,
-      const SingleActivator(LogicalKeyboardKey.pageUp): _playPrevious,
-      const SingleActivator(LogicalKeyboardKey.arrowDown): _playNext,
-      const SingleActivator(LogicalKeyboardKey.pageDown): _playNext,
-      const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
-          _seekBy(-_keyboardSeekStep),
-      // → 不挂在这里：交给 [_handleArrowRight] 做点按/长按二义判定。
+    final Map<ShortcutActivator, VoidCallback> bindings =
+        <ShortcutActivator, VoidCallback>{
       const SingleActivator(LogicalKeyboardKey.keyM): _toggleMute,
       const SingleActivator(LogicalKeyboardKey.keyF): _toggleFullscreen,
-      // Esc：全屏中退出全屏（桌面惯例）；非全屏时不抢按键。
       const SingleActivator(LogicalKeyboardKey.escape): () {
         if (_miniPlayer) {
           _toggleMiniPlayer();
@@ -2554,6 +2608,139 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         }
       },
     };
+    // 控制栏可见时方向键归焦点系统（在控制栏内部走位），不再抢来切集/快进。
+    // 桌面键盘保留 master 的快捷键：鼠标用户不靠方向键走焦点。
+    if (!_controlsVisible || _isDesktopPlatform) {
+      bindings[const SingleActivator(LogicalKeyboardKey.arrowUp)] =
+          _playPrevious;
+      bindings[const SingleActivator(LogicalKeyboardKey.pageUp)] = _playPrevious;
+      bindings[const SingleActivator(LogicalKeyboardKey.arrowDown)] = _playNext;
+      bindings[const SingleActivator(LogicalKeyboardKey.pageDown)] = _playNext;
+      bindings[const SingleActivator(LogicalKeyboardKey.arrowLeft)] =
+          () => _seekBy(-_keyboardSeekStep);
+      // 桌面 → 由 [_handleArrowRight] 独占（点按快进 / 长按临时倍速）；
+      // 手机 / 电视没有那套桌面硬件处理，快进仍走这里。
+      if (!_isDesktopPlatform) {
+        bindings[const SingleActivator(LogicalKeyboardKey.arrowRight)] =
+            () => _seekBy(_keyboardSeekStep);
+      }
+    }
+    return bindings;
+  }
+
+  /// 控制栏显隐时同步焦点：出现就把焦点放到「播放/暂停」，消失就交还页面。
+  ///
+  /// 遥控器上这是唯一能解释"现在按 OK 会作用到哪"的线索，配合全局焦点描边
+  /// 用户才看得见自己站在哪个按钮上。
+  // 初始为 false：首帧控制栏就是可见的，用 true 会判定"没变化"从而
+  // 一次都不请求焦点，遥控器进来时焦点就停在整页的 Focus 上。
+  bool _syncedControlsVisible = false;
+
+  /// 页面级焦点节点（挂在 [CallbackShortcuts] 的 [Focus] 上）。
+  ///
+  /// 控制层收起后必须把焦点交回它：`_playButtonFocus.unfocus()` 默认用
+  /// [UnfocusDisposition.scope]，会连整个 FocusScope 一起弹掉，
+  /// CallbackShortcuts 所在的子树随之失焦，方向键 / F / M / Esc 全部失效。
+  final FocusNode _pageFocus = FocusNode(debugLabel: 'player.page');
+
+  void _syncControlsFocus() {
+    if (_controlsVisible == _syncedControlsVisible) {
+      return;
+    }
+    _syncedControlsVisible = _controlsVisible;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      if (_controlsVisible && !_controlsLocked) {
+        _requestPlayFocus('sync');
+      } else {
+        _releaseControlsFocus();
+      }
+    });
+  }
+
+  /// 控制层收起 / 锁定时把焦点交还页面。
+  ///
+  /// 显式落到 [_pageFocus]，控制层里其余子节点（静音 / 选集…）也就一并
+  /// 交出来了，不会再留着一个看不见的焦点位置。
+  void _releaseControlsFocus() {
+    _cancelFocusRetry();
+    // 弹层 / 别的路由盖在上面时焦点归它，不去抢。
+    if (_route?.isCurrent != true) {
+      return;
+    }
+    _pageFocus.requestFocus();
+  }
+
+  /// 补请求焦点还剩几帧（见 [_scheduleFocusRetry]）。
+  int _focusRetryFrames = 0;
+  bool _focusRetryScheduled = false;
+
+  void _cancelFocusRetry() {
+    _focusRetryFrames = 0;
+  }
+
+  /// 请求播放键焦点，并在没拿到时用帧回调补两次。
+  ///
+  /// 控件可能在焦点层完成布局前还没挂到树上（控制栏有淡入/条件构建），
+  /// 一次 requestFocus 落空就再也不会有第二次机会。
+  ///
+  /// 不用 `Future.delayed`：页面销毁 / 控制层收起 / 用户已把焦点移到别处
+  /// 时，延时任务既拦不住也清不掉，会变成页面关掉之后仍在跑的 pending
+  /// timer，还会把用户自己的选择（或弹层的焦点）抢回来。
+  void _requestPlayFocus(String why) {
+    if (_route?.isCurrent != true) {
+      return; // 弹层 / 别的路由在上面：焦点归它。
+    }
+    _playButtonFocus.requestFocus();
+    debugPrint(
+      '[tv-focus] $why hasFocus=${_playButtonFocus.hasFocus} '
+      'attached=${_playButtonFocus.context != null} '
+      'visible=$_controlsVisible locked=$_controlsLocked',
+    );
+    _focusRetryFrames = 2;
+    _scheduleFocusRetry();
+  }
+
+  void _scheduleFocusRetry() {
+    if (_focusRetryScheduled) {
+      return;
+    }
+    _focusRetryScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _focusRetryScheduled = false;
+      if (!mounted || _focusRetryFrames <= 0) {
+        return;
+      }
+      // 收起 / 锁定 / 弹层：都不再补焦点。
+      if (!_controlsVisible || _controlsLocked || _route?.isCurrent != true) {
+        _focusRetryFrames = 0;
+        return;
+      }
+      final FocusNode? primary = FocusManager.instance.primaryFocus;
+      final bool pageLevel =
+          primary == null ||
+          primary is FocusScopeNode ||
+          identical(primary, _pageFocus) ||
+          identical(primary, _playButtonFocus);
+      if (!pageLevel) {
+        // 用户已经自己选了别的控件：不抢。
+        _focusRetryFrames = 0;
+        return;
+      }
+      if (_playButtonFocus.hasFocus) {
+        _focusRetryFrames = 0;
+        return;
+      }
+      _focusRetryFrames--;
+      _playButtonFocus.requestFocus();
+      debugPrint(
+        '[tv-focus] retry hasFocus=${_playButtonFocus.hasFocus} '
+        'attached=${_playButtonFocus.context != null}',
+      );
+      _scheduleFocusRetry();
+    });
   }
 
   void _seekToFraction(double fraction) {
@@ -3291,6 +3478,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                     valueListenable: _danmakuPlaying,
                     builder: (context, playing, _) => IconButton(
                       tooltip: playing ? '暂停' : '播放',
+                      focusNode: _playButtonFocus,
                       icon: Icon(
                         playing
                             ? Icons.pause_rounded
@@ -3335,7 +3523,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                           style: timeStyle,
                         ),
                         Expanded(
-                          child: Slider(
+                          child: _EscapableSlider(
+                            builder: (FocusNode node) => Slider(
+                            focusNode: node,
                             padding: const EdgeInsets.symmetric(
                               horizontal: 8,
                               vertical: 14,
@@ -3357,6 +3547,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                               setState(() => _miniSeekPreview = null);
                               _scheduleControlsHide();
                             },
+                            ),
                           ),
                         ),
                         Text(_formatDuration(total), style: timeStyle),
@@ -3466,6 +3657,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   @override
   Widget build(BuildContext context) {
+    _syncControlsFocus();
     final Drama drama = _activeDrama;
     final int nextEpisode = _episodeCount > 0 && _episode >= _episodeCount
         ? 1
@@ -3514,6 +3706,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     return CallbackShortcuts(
       bindings: _shortcutBindings,
       child: Focus(
+        focusNode: _pageFocus,
+        skipTraversal: true,
         autofocus: true,
         child: AnnotatedRegion<SystemUiOverlayStyle>(
           value: const SystemUiOverlayStyle(
@@ -3889,6 +4083,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                               key: ObjectKey(_player),
                                               player: _player!,
                                               onTogglePlay: _togglePlay,
+                                              playFocusNode: _playButtonFocus,
                                               onSeek: _seekToFraction,
                                               onPrevious: _playPrevious,
                                               onNext: _playNext,
@@ -4513,6 +4708,7 @@ class _PlaybackProgress extends StatelessWidget {
     super.key,
     required this.player,
     required this.onTogglePlay,
+    this.playFocusNode,
     required this.onSeek,
     required this.onPrevious,
     required this.onNext,
@@ -4532,6 +4728,9 @@ class _PlaybackProgress extends StatelessWidget {
 
   final Player player;
   final VoidCallback onTogglePlay;
+
+  /// 宽屏/电视控制栏里那个播放键的焦点节点（遥控器进入时落在这里）。
+  final FocusNode? playFocusNode;
   final ValueChanged<double> onSeek;
   final VoidCallback onPrevious;
   final VoidCallback onNext;
@@ -4630,6 +4829,7 @@ class _PlaybackProgress extends StatelessWidget {
                                     label: playing ? '暂停' : '播放',
                                     child: IconButton(
                                       tooltip: playing ? '暂停' : '播放',
+                                      focusNode: playFocusNode,
                                       onPressed: onTogglePlay,
                                       icon: Icon(
                                         playing
@@ -4679,9 +4879,15 @@ class _PlaybackProgress extends StatelessWidget {
                                     ),
                                     thumbColor: Colors.white,
                                   ),
-                                  child: Slider(
-                                    value: (muted ? 0.0 : volume).clamp(0.0, 1.0),
-                                    onChanged: onVolumeChanged,
+                                  child: _EscapableSlider(
+                                    builder: (FocusNode node) => Slider(
+                                      focusNode: node,
+                                      value: (muted ? 0.0 : volume).clamp(
+                                        0.0,
+                                        1.0,
+                                      ),
+                                      onChanged: onVolumeChanged,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -5602,3 +5808,51 @@ class _EpisodePick {
   final int number;
 }
 
+
+/// 让横向 Slider 不再"抓住"遥控器焦点。
+///
+/// Slider 自己响应 ←/→ 调值是对的，但焦点落在它上面之后 ↑/↓ 也被吞掉，
+/// 遥控器就再也移不出去。这里给 Slider 挂一个自带 [FocusNode.onKeyEvent]
+/// 的节点：事件先到我们手里，把 ↑/↓ 翻译成方向焦点移动，其余照旧交给
+/// Slider（←/→ 调值、OK 无操作）。
+class _EscapableSlider extends StatefulWidget {
+  const _EscapableSlider({required this.builder});
+
+  final Widget Function(FocusNode focusNode) builder;
+
+  @override
+  State<_EscapableSlider> createState() => _EscapableSliderState();
+}
+
+class _EscapableSliderState extends State<_EscapableSlider> {
+  late final FocusNode _node = FocusNode(
+    debugLabel: 'player.slider',
+    onKeyEvent: _onKey,
+  );
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) {
+      return KeyEventResult.ignored;
+    }
+    final LogicalKeyboardKey key = event.logicalKey;
+    final TraversalDirection? direction = key == LogicalKeyboardKey.arrowUp
+        ? TraversalDirection.up
+        : key == LogicalKeyboardKey.arrowDown
+        ? TraversalDirection.down
+        : null;
+    if (direction == null) {
+      return KeyEventResult.ignored;
+    }
+    Actions.invoke(context, DirectionalFocusIntent(direction));
+    return KeyEventResult.handled;
+  }
+
+  @override
+  void dispose() {
+    _node.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(_node);
+}

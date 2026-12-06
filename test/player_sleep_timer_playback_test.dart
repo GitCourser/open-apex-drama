@@ -368,6 +368,11 @@ void main() {
         isNot(contains('play')),
         reason: '定时已经把全屏播放关掉，信息流不能再接着出声',
       );
+      expect(
+        audible(),
+        isEmpty,
+        reason: '返回信息流时也不能另起一路播放器接着出声',
+      );
       expect(tester.takeException(), isNull);
     });
 

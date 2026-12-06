@@ -20,6 +20,7 @@ class AppPillButton extends StatelessWidget {
     this.fontWeight = FontWeight.w600,
     this.expand = false,
     this.radius,
+    this.focusNode,
   });
 
   final String label;
@@ -32,6 +33,10 @@ class AppPillButton extends StatelessWidget {
   final FontWeight fontWeight;
   final bool expand;
   final double? radius;
+
+  /// 允许外部指定焦点节点：看剧流里翻页后要把焦点移回当前这一页的按钮，
+  /// 让遥控器的「确定」始终作用在正在播的这部剧上。
+  final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) {
@@ -87,6 +92,7 @@ class AppPillButton extends StatelessWidget {
         ),
         child: InkWell(
           onTap: onPressed,
+          focusNode: focusNode,
           splashColor: foreground.withValues(alpha: 0.12),
           highlightColor: foreground.withValues(alpha: 0.06),
           child: Container(

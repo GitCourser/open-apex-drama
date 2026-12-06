@@ -10,6 +10,7 @@ import '../providers/data_providers.dart';
 import '../theme/app_colors.dart';
 import '../widgets/ambient_glow.dart';
 import '../widgets/app_icon_button.dart';
+import '../widgets/carousel_key_handler.dart';
 import '../widgets/drama_card.dart';
 import '../widgets/page_layout.dart';
 import '../widgets/poster_artwork.dart';
@@ -478,13 +479,17 @@ class _HeroCarousel extends StatelessWidget {
             child: Stack(
           fit: StackFit.expand,
           children: <Widget>[
-            PageView.builder(
+            CarouselKeyHandler(
               controller: controller,
-              itemCount: banners.length,
-              onPageChanged: onPageChanged,
-              itemBuilder: (BuildContext context, int index) {
-                return _HeroPage(drama: banners[index]);
-              },
+              count: banners.length,
+              child: PageView.builder(
+                controller: controller,
+                itemCount: banners.length,
+                onPageChanged: onPageChanged,
+                itemBuilder: (BuildContext context, int index) {
+                  return _HeroPage(drama: banners[index]);
+                },
+              ),
             ),
             Positioned(
               left: 0,

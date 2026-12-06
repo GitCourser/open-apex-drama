@@ -703,9 +703,22 @@ class _EpisodeSectionState extends State<_EpisodeSection> {
 
   bool _expanded = false;
 
+  /// 首集按钮的焦点节点。
+  ///
+  /// 切季之后列表是新渲染出来的子树，遥控器焦点仍留在上面那排季 chip 上，
+  /// 方向键下不去（新列表首帧还没参与遍历）。这里在切季后把焦点直接交给
+  /// 新列表的第一集，用户按 OK 就能接着选。
+  final FocusNode _firstEpisodeFocus = FocusNode(debugLabel: 'episode.first');
+
   /// 「批量下载」选择模式：点集号变成勾选，底部确认按钮统一入队。
   bool _downloadSelectMode = false;
   final Set<int> _downloadSelected = <int>{};
+
+  @override
+  void dispose() {
+    _firstEpisodeFocus.dispose();
+    super.dispose();
+  }
 
   @override
   void didUpdateWidget(covariant _EpisodeSection oldWidget) {
@@ -715,6 +728,11 @@ class _EpisodeSectionState extends State<_EpisodeSection> {
       // 换季同时清掉批量勾选：集号按季重新从 1 开始，保留会勾到新季的同号集。
       _downloadSelectMode = false;
       _downloadSelected.clear();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _playableAt(0)) {
+          _firstEpisodeFocus.requestFocus();
+        }
+      });
     }
   }
 
@@ -859,6 +877,7 @@ class _EpisodeSectionState extends State<_EpisodeSection> {
                       ? _downloadSelected.contains(index + 1)
                       : index + 1 == widget.selectedEpisode,
                   enabled: _playableAt(index),
+                  focusNode: index == 0 ? _firstEpisodeFocus : null,
                   onLongPress: () => _downloadAt(context, index),
                   onTap: () {
                     if (_downloadSelectMode) {
@@ -930,8 +949,12 @@ class _EpisodeChip extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.enabled = true,
+    this.focusNode,
     this.onLongPress,
   });
+
+  /// 仅首集传入：切季后用来把遥控器焦点接进新列表。
+  final FocusNode? focusNode;
 
   final int number;
   final bool selected;
@@ -956,6 +979,7 @@ class _EpisodeChip extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
+        focusNode: focusNode,
         onLongPress: onLongPress,
         child: SizedBox(
           width: 44,
