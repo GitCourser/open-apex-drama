@@ -1460,6 +1460,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           await player.seek(target);
         }
       }
+      // seek / 倍速设置等待期间可能已经切集，旧请求不能再改变新流的播停态。
+      if (superseded()) return;
       // 位置就位之后才决定播还是停，避免"先播一瞬再跳"。
       if (playWhenReady) {
         await player.play();
@@ -3494,6 +3496,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       bindings: _shortcutBindings,
       child: Focus(
         focusNode: _pageFocus,
+        skipTraversal: true,
         autofocus: true,
         child: AnnotatedRegion<SystemUiOverlayStyle>(
           value: const SystemUiOverlayStyle(

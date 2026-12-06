@@ -41,8 +41,9 @@ void main() {
     WidgetTester tester, {
     required int episodeCount,
     required int seasonCount,
+    double width = 1280,
   }) async {
-    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.physicalSize = Size(width, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
@@ -154,6 +155,83 @@ void main() {
         find.descendant(of: find.byType(GridView), matching: find.text('1')),
       ),
       isTrue,
+    );
+    await tester.pumpAndSettle();
+  });
+
+  /// 季多、宽度窄时季栏会折叠成「系列多季」下拉，展开后是季卡片网格。
+  /// 展开的网格必须能用方向键走进去：外层 _DownTo 不能把网格里的 ↓ 抢走。
+  /// 季卡片（网格里的那一份）；折叠标题上也有一份同名文字，必须排除。
+  /// 展开后树里有两个 GridView：季卡片网格在前，分集网格在后。
+  Finder seasonCard(int index) => find.descendant(
+    of: find.byType(GridView).first,
+    matching: find.text('第$index季'),
+  );
+
+  bool anySeasonFocused(WidgetTester tester, int count) {
+    for (int i = 1; i <= count; i++) {
+      if (hasFocus(tester, seasonCard(i))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Finder episodeFirst() => find.descendant(
+    of: find.byType(GridView).last,
+    matching: find.text('1'),
+  );
+
+  Future<void> expandSeasonBar(WidgetTester tester) async {
+    await tester.tap(find.text('系列多季'));
+    await tester.pumpAndSettle();
+    expect(find.text('第8季'), findsOneWidget, reason: '展开后应看到季卡片网格');
+  }
+
+  testWidgets('折叠季栏展开后，↓ 从标题落进季卡片网格而不是分集', (
+    WidgetTester tester,
+  ) async {
+    await pumpBody(
+      tester,
+      episodeCount: 12,
+      seasonCount: 8,
+      width: 1000,
+    );
+    await expandSeasonBar(tester);
+
+    await focusOn(tester, find.text('系列多季'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+
+    expect(anySeasonFocused(tester, 8), isTrue, reason: '↓ 应进入季卡片网格');
+    expect(hasFocus(tester, episodeFirst()), isFalse);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('展开的季卡片网格里方向键不会被外围 _DownTo 抢去分集', (
+    WidgetTester tester,
+  ) async {
+    await pumpBody(
+      tester,
+      episodeCount: 12,
+      seasonCount: 8,
+      width: 1000,
+    );
+    await expandSeasonBar(tester);
+
+    await focusOn(tester, seasonCard(1));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+
+    expect(
+      anySeasonFocused(tester, 8),
+      isTrue,
+      reason: '网格内 ↓ 仍应在季卡片之间移动',
+    );
+    expect(
+      hasFocus(tester, episodeFirst()),
+      isFalse,
+      reason: '不能跳到分集网格',
     );
     await tester.pumpAndSettle();
   });

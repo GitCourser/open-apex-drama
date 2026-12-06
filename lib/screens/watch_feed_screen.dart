@@ -139,8 +139,14 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen>
   /// 却还会把声音放出来——这就是"上一部切走了还在响"的根因。
   _FeedMedia? _pending;
 
-  /// 信息流此刻是否允许出声：Tab 在前台，且没有全屏播放页盖着。
-  bool get _canPlay => widget.active && !_playerOpen && !_covered;
+  /// 应用是否在前台。退到后台后所有「起播」都要被挡掉：
+  /// [didChangeAppLifecycleState] 只能暂停当下那一路，开流是异步的——
+  /// 回包时再 `play()` 一样会在后台出声。
+  bool _appResumed = true;
+
+  /// 信息流此刻是否允许出声：Tab 在前台、应用在前台，且没有全屏播放页盖着。
+  bool get _canPlay =>
+      _appResumed && widget.active && !_playerOpen && !_covered;
 
   /// 是否有别的路由（播放页/详情页…）盖在信息流上面。
   ///
@@ -325,14 +331,11 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen>
   /// paused，播放器不受影响，声音会一直响到进程被杀。
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    switch (state) {
-      case AppLifecycleState.paused:
-      case AppLifecycleState.hidden:
-      case AppLifecycleState.detached:
-        unawaited(_current?.player.pause());
-      case AppLifecycleState.resumed:
-      case AppLifecycleState.inactive:
-        break;
+    // 只有真正回到前台才允许出声：inactive（来电 / 系统弹窗 / 通知栏）与
+    // paused / hidden 都算离开前台，开流回包时不能再自己 play。
+    _appResumed = state == AppLifecycleState.resumed;
+    if (!_appResumed) {
+      unawaited(_current?.player.pause());
     }
   }
 
@@ -355,6 +358,9 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen>
     _next = null;
     _pending = null;
     _loadToken++;
+    // 在途那一轮的 _ensureCurrent 会在 token 校验处直接 return，不会把
+    // _loading 复位；不复位的话返回本页后 _togglePlay 永远被它挡住。
+    _loading = false;
     pending?.cancel();
     unawaited(current?.dispose());
     unawaited(preload?.dispose());

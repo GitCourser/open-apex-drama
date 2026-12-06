@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:apexduanju/data/mock_data.dart';
 import 'package:apexduanju/data/repository/mock_repositories.dart';
 import 'package:apexduanju/player/player_environment.dart';
@@ -25,7 +27,10 @@ void main() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
   });
 
-  Future<void> pumpPlayer(WidgetTester tester) async {
+  Future<void> pumpPlayer(WidgetTester tester, {
+    FakePlatformPlayer? backend,
+    bool waitReady = true,
+  }) async {
     tester.view.physicalSize = const Size(1280, 720);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -45,7 +50,7 @@ void main() {
             environment: PlayerEnvironment(
               now: DateTime.now,
               platformPlayerFactory: () {
-                final FakePlatformPlayer player = FakePlatformPlayer();
+                final FakePlatformPlayer player = backend ?? FakePlatformPlayer();
                 created.add(player);
                 return player;
               },
@@ -57,7 +62,7 @@ void main() {
     for (int i = 0; i < 12; i++) {
       await tester.pump(const Duration(milliseconds: 200));
     }
-    await tester.pumpAndSettle();
+    if (waitReady) await tester.pumpAndSettle();
   }
 
   double controlsOpacity(WidgetTester tester) {
@@ -65,6 +70,18 @@ void main() {
         .widget<AnimatedOpacity>(find.byKey(const Key('player-controls')))
         .opacity;
   }
+
+  testWidgets('开流设置等待期间退页，旧启动不能再发播放命令', (tester) async {
+    final backend = _DelayedRatePlayer();
+    await pumpPlayer(tester, backend: backend, waitReady: false);
+    expect(backend.entered, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    final before = backend.calls.where((call) => call == 'play').length;
+    backend.rateGate.complete();
+    await tester.pumpAndSettle();
+    expect(backend.calls.where((call) => call == 'play').length, before);
+  });
 
   testWidgets('控制层自动收起后焦点回到页面，快捷键仍然有效', (WidgetTester tester) async {
     await pumpPlayer(tester);
@@ -75,6 +92,11 @@ void main() {
       FocusManager.instance.primaryFocus?.debugLabel,
       'player.playPause',
     );
+
+    final pageFocus = find.byWidgetPredicate((widget) =>
+        widget is Focus && widget.focusNode?.debugLabel == 'player.page');
+    expect(tester.widget<Focus>(pageFocus).skipTraversal, isTrue,
+        reason: '页面只作隐藏控件后的焦点宿主，不能成为方向遍历的全屏落点');
 
     await player.play();
     await tester.pump();
@@ -92,4 +114,16 @@ void main() {
     await tester.pump();
     expect(player.state.volume, 0, reason: 'M 应静音');
   });
+}
+
+class _DelayedRatePlayer extends FakePlatformPlayer {
+  final rateGate = Completer<void>();
+  bool entered = false;
+
+  @override
+  Future<void> setRate(double rate) async {
+    await super.setRate(rate);
+    entered = true;
+    await rateGate.future;
+  }
 }

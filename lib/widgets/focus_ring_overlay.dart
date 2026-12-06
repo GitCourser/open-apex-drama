@@ -47,8 +47,8 @@ class _FocusRingOverlayState extends State<FocusRingOverlay> {
 
   /// 滚动时焦点节点没变，但它的位置变了：旧坐标会一直停在原位。
   ///
-  /// 用滚动通知驱动、每帧最多算一次，而不是常驻每帧回调——后者会让
-  /// 整个 App 永远按 60fps 重建，耗电且没有必要。
+  /// 滚动通知最多排队一次坐标检查；描边可见时也观察实际渲染的帧，
+  /// 但绝不主动请求帧或启用常驻 ticker，空闲时不会额外刷新。
   bool _onScrollNotification(ScrollNotification notification) {
     _scheduleSync();
     return false;
@@ -115,6 +115,12 @@ class _FocusRingOverlayState extends State<FocusRingOverlay> {
 
     if (next != _rect.value) {
       _rect.value = next;
+    }
+    if (next != null) {
+      // 只观察下一次实际渲染的帧，不请求新帧。这样窗口缩放、路由动画、
+      // Transform 等非滚动位移也能跟随，空闲时不会启动持续刷新的 ticker。
+      // 描边隐藏或销毁后停止续订；坐标不变时不触发重建。
+      _scheduleSync();
     }
   }
 

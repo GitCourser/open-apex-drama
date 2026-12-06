@@ -2,7 +2,6 @@ import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/mock_data.dart';
@@ -11,6 +10,7 @@ import '../providers/data_providers.dart';
 import '../theme/app_colors.dart';
 import '../widgets/ambient_glow.dart';
 import '../widgets/app_icon_button.dart';
+import '../widgets/carousel_key_handler.dart';
 import '../widgets/drama_card.dart';
 import '../widgets/page_layout.dart';
 import '../widgets/poster_artwork.dart';
@@ -479,7 +479,7 @@ class _HeroCarousel extends StatelessWidget {
             child: Stack(
           fit: StackFit.expand,
           children: <Widget>[
-            _CarouselKeyHandler(
+            CarouselKeyHandler(
               controller: controller,
               count: banners.length,
               child: PageView.builder(
@@ -770,63 +770,5 @@ class _RecentUpdatesRow extends ConsumerWidget {
         );
       },
     );
-  }
-}
-
-/// 让顶部轮播能被方向键左右切页。
-///
-/// 只在自己持有焦点时接管 ←/→：否则会把焦点遍历的左右移动吞掉，用户就
-/// 没法用方向键在页面上横向走位了。
-class _CarouselKeyHandler extends StatefulWidget {
-  const _CarouselKeyHandler({
-    required this.controller,
-    required this.count,
-    required this.child,
-  });
-
-  final PageController controller;
-  final int count;
-  final Widget child;
-
-  @override
-  State<_CarouselKeyHandler> createState() => _CarouselKeyHandlerState();
-}
-
-class _CarouselKeyHandlerState extends State<_CarouselKeyHandler> {
-  void _step(int direction) {
-    final PageController c = widget.controller;
-    if (!c.hasClients) {
-      return;
-    }
-    final int from = c.page?.round() ?? 0;
-    final int target = (from + direction).clamp(0, widget.count - 1);
-    if (target == from) {
-      return;
-    }
-    c.animateToPage(
-      target,
-      duration: const Duration(milliseconds: 320),
-      curve: Curves.easeOutCubic,
-    );
-  }
-
-  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent) {
-      return KeyEventResult.ignored;
-    }
-    if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
-      _step(-1);
-      return KeyEventResult.handled;
-    }
-    if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-      _step(1);
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Focus(onKeyEvent: _onKey, child: widget.child);
   }
 }

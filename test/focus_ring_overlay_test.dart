@@ -102,6 +102,36 @@ void main() {
     );
   });
 
+  testWidgets('非滚动位移和窗口变化后描边跟随，空闲时不主动调度帧', (tester) async {
+    tester.view.physicalSize = const Size(400, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final offset = ValueNotifier<double>(0);
+    addTearDown(offset.dispose);
+    await tester.pumpWidget(app(Scaffold(
+      body: Center(child: ValueListenableBuilder<double>(
+        valueListenable: offset,
+        builder: (_, value, child) => Transform.translate(
+          offset: Offset(0, value), child: child,
+        ),
+        child: ElevatedButton(
+          key: buttonKey, onPressed: () {}, child: const Text('目标'),
+        ),
+      )),
+    )));
+    Focus.of(tester.element(find.text('目标'))).requestFocus();
+    await tester.pumpAndSettle();
+    final original = ringRect(tester)!;
+    offset.value = 40;
+    await tester.pumpAndSettle();
+    expect(ringRect(tester)!.top, closeTo(original.top + 40, 1));
+    tester.view.physicalSize = const Size(400, 800);
+    await tester.pumpAndSettle();
+    expect(ringRect(tester)!.top, closeTo(original.top + 140, 1));
+    expect(tester.binding.hasScheduledFrame, isFalse,
+        reason: '观察已渲染的帧不能让空闲界面持续刷新');
+  });
+
   testWidgets('切到触屏交互后收回焦点描边', (WidgetTester tester) async {
     await pumpScrollable(
       tester,

@@ -43,12 +43,27 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// 焦点是否停在导航上。为 true 时信息流停止播放（返回键回到导航即停播）。
   bool _navHasFocus = false;
 
+  /// 当前是不是遥控器 / 键鼠在操作。
+  ///
+  /// 「返回逐级收敛」与「焦点停在导航就停播」只对这类输入成立；触屏手机上
+  /// 返回应当直接交给系统，否则会把焦点搬到导航、看剧被无声暂停。
+  /// 用输入模式判断而不是屏幕尺寸：手机也能接键盘 / 遥控器，电视也有触屏。
+  bool get _remoteInput =>
+      FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+
   @override
   void dispose() {
+    FocusManager.instance.removeHighlightModeListener(_onHighlightModeChanged);
     for (final FocusNode node in _navNodes) {
       node.dispose();
     }
     super.dispose();
+  }
+
+  void _onHighlightModeChanged(FocusHighlightMode mode) {
+    if (mounted) {
+      setState(() {});
+    }
   }
 
   void _onNavFocusChange(bool focused) {
@@ -60,7 +75,13 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   /// 「返回」逐级收敛：
   /// 内容区 → 导航 → 首页 → 交给系统退回桌面。
+  ///
+  /// 只对遥控器 / 键鼠生效；触屏手机返回直接交给系统（false），
+  /// 不把焦点搬到导航上。
   bool _handleBack() {
+    if (!_remoteInput) {
+      return false;
+    }
     if (!_navHasFocus) {
       _navNodes[_index].requestFocus();
       return true;
@@ -76,6 +97,9 @@ class _AppShellState extends ConsumerState<AppShell> {
   @override
   void initState() {
     super.initState();
+    // 触屏与遥控器来回切换时要重建：否则上一次遥控留下的 _navHasFocus
+    // 会一直压着信息流的 active，切回触屏后仍然是暂停状态。
+    FocusManager.instance.addHighlightModeListener(_onHighlightModeChanged);
     // 启动默认检查更新：静默模式（失败/已是最新不提示，仅发现新版弹窗）。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (UpdateService.isSupported) {
@@ -163,7 +187,11 @@ class _AppShellState extends ConsumerState<AppShell> {
             children: <Widget>[
               const HomeScreen(),
               const CategoryScreen(),
-              WatchFeedScreen(active: _index == 2 && !_navHasFocus),
+              // 焦点停在导航上时停播只对遥控器成立：触屏下 _navHasFocus
+              // 可能是上一次遥控留下的，不能继续压着看剧的 active。
+              WatchFeedScreen(
+                active: _index == 2 && !(_remoteInput && _navHasFocus),
+              ),
               FollowingScreen(
                 selectedTab: _followingTab,
                 onTabChanged: (FollowingTab tab) =>

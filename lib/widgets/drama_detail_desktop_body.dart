@@ -448,15 +448,14 @@ class _RightEpisodePanelState extends State<_RightEpisodePanel> {
           ),
           if (widget.seasons.isNotEmpty) ...<Widget>[
             const SizedBox(height: 12),
-            _DownTo(
-              // ≤30 集只有一页，不会渲染快捷区间栏：这时 ↓ 要直接落到
-              // 选集网格，否则焦点交给一个根本不存在的节点，按键被吞掉。
-              target: rangeCount > 1 ? _firstRangeFocus : _firstGridFocus,
-              child: _DesktopSeasonBar(
-                seasons: widget.seasons,
-                selectedIndex: widget.selectedSeasonIndex,
-                onSelect: widget.onSelectSeason,
-              ),
+            _DesktopSeasonBar(
+              seasons: widget.seasons,
+              selectedIndex: widget.selectedSeasonIndex,
+              onSelect: widget.onSelectSeason,
+              // ↓ 的去处由季栏自己决定：折叠展开时先走进季卡片网格，
+              // 否则交给区间栏 / 选集网格。≤30 集没有区间栏 → 直接选集。
+              downTarget:
+                  rangeCount > 1 ? _firstRangeFocus : _firstGridFocus,
             ),
           ],
           if (rangeCount > 1) ...<Widget>[
@@ -584,11 +583,15 @@ class _DesktopSeasonBar extends StatefulWidget {
     required this.seasons,
     required this.selectedIndex,
     required this.onSelect,
+    required this.downTarget,
   });
 
   final List<SeasonInfo> seasons;
   final int selectedIndex;
   final ValueChanged<int> onSelect;
+
+  /// 折叠态按 ↓ 的接手方（区间栏 / 选集网格）。
+  final FocusNode downTarget;
 
   @override
   State<_DesktopSeasonBar> createState() => _DesktopSeasonBarState();
@@ -596,6 +599,15 @@ class _DesktopSeasonBar extends StatefulWidget {
 
 class _DesktopSeasonBarState extends State<_DesktopSeasonBar> {
   bool _expanded = false;
+
+  /// 展开后季卡片网格的第一张卡：折叠标题上的 ↓ 先落到它。
+  final FocusNode _firstSeasonFocus = FocusNode(debugLabel: 'season.first');
+
+  @override
+  void dispose() {
+    _firstSeasonFocus.dispose();
+    super.dispose();
+  }
 
   bool _fitsSingleRow(double maxWidth, TextDirection direction) {
     double total = 0;
@@ -625,13 +637,16 @@ class _DesktopSeasonBarState extends State<_DesktopSeasonBar> {
       builder: (BuildContext context, BoxConstraints constraints) {
         final TextDirection direction = Directionality.of(context);
         if (_fitsSingleRow(constraints.maxWidth, direction)) {
-          return Row(
-            children: <Widget>[
-              for (int i = 0; i < widget.seasons.length; i++) ...<Widget>[
-                if (i > 0) const SizedBox(width: 8),
-                _seasonChip(i),
+          return _DownTo(
+            target: widget.downTarget,
+            child: Row(
+              children: <Widget>[
+                for (int i = 0; i < widget.seasons.length; i++) ...<Widget>[
+                  if (i > 0) const SizedBox(width: 8),
+                  _seasonChip(i),
+                ],
               ],
-            ],
+            ),
           );
         }
         return _buildCollapsible(context, constraints.maxWidth);
@@ -678,77 +693,80 @@ class _DesktopSeasonBarState extends State<_DesktopSeasonBar> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Material(
-          color: Colors.white.withValues(alpha: 0.05),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: BorderSide(
-              color: Colors.white.withValues(alpha: 0.10),
-              width: 0.8,
+        _DownTo(
+          target: _expanded ? _firstSeasonFocus : widget.downTarget,
+          child: Material(
+            color: Colors.white.withValues(alpha: 0.05),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(
+                color: Colors.white.withValues(alpha: 0.10),
+                width: 0.8,
+              ),
             ),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () => setState(() => _expanded = !_expanded),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              child: Row(
-                children: <Widget>[
-                  Icon(
-                    Icons.layers_outlined,
-                    size: 16,
-                    color: colors.accentText,
-                  ),
-                  const SizedBox(width: 8),
-                  const Text(
-                    '系列多季',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => setState(() => _expanded = !_expanded),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                child: Row(
+                  children: <Widget>[
+                    Icon(
+                      Icons.layers_outlined,
+                      size: 16,
+                      color: colors.accentText,
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colors.accentSoft,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      '共 ${widget.seasons.length} 季',
+                    const SizedBox(width: 8),
+                    const Text(
+                      '系列多季',
                       style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: colors.accentText,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      current.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.right,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: Colors.white.withValues(alpha: 0.72),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colors.accentSoft,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '共 ${widget.seasons.length} 季',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: colors.accentText,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 4),
-                  Icon(
-                    _expanded
-                        ? Icons.keyboard_arrow_up_rounded
-                        : Icons.keyboard_arrow_down_rounded,
-                    size: 18,
-                    color: Colors.white.withValues(alpha: 0.72),
-                  ),
-                ],
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        current.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.right,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: Colors.white.withValues(alpha: 0.72),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      _expanded
+                          ? Icons.keyboard_arrow_up_rounded
+                          : Icons.keyboard_arrow_down_rounded,
+                      size: 18,
+                      color: Colors.white.withValues(alpha: 0.72),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -793,6 +811,7 @@ class _DesktopSeasonBarState extends State<_DesktopSeasonBar> {
                   ),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
+                    focusNode: index == 0 ? _firstSeasonFocus : null,
                     onTap: () {
                       widget.onSelect(index);
                       setState(() => _expanded = false);
