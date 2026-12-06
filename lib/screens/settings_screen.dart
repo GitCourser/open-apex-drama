@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
 
@@ -12,6 +13,7 @@ import '../app_state/appearance.dart';
 import '../app_state/cast_prefs.dart';
 import '../app_state/playback_prefs.dart';
 import '../app_state/profile.dart';
+import '../app_state/tv_prefs.dart';
 import '../providers/sync_providers.dart';
 import '../services/diagnostic_log.dart';
 import '../services/update_prompt.dart';
@@ -457,6 +459,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             );
                           },
                         ),
+                      // 「电视遥控模式」：安卓与桌面端可切，iOS 是触屏无遥控
+                      // 场景不展示。默认值由启动时的电视环境探测决定（issue #88）。
+                      if (!kIsWeb && defaultTargetPlatform != TargetPlatform.iOS)
+                        ValueListenableBuilder<bool>(
+                          valueListenable: tvControlModeNotifier,
+                          builder: (BuildContext context, bool enabled, _) {
+                            return SettingTile(
+                              icon: Icons.tv_rounded,
+                              title: '电视遥控模式',
+                              trailing: Switch(
+                                value: enabled,
+                                onChanged: (bool value) =>
+                                    unawaited(saveTvControlMode(value)),
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.shrinkWrap,
+                              ),
+                            );
+                          },
+                        ),
                       if (UpdateService.isSupported) _updateTile(),
                       SettingTile(
                         icon: Icons.lock_outline_rounded,
@@ -687,6 +708,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     setState(() => _notificationsEnabled = value),
                 materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
+            ),
+            // 与窄屏列表同一开关：桌面宽屏面板也放一份（issue #88）。
+            ValueListenableBuilder<bool>(
+              valueListenable: tvControlModeNotifier,
+              builder: (BuildContext context, bool enabled, _) {
+                return SettingTile(
+                  icon: Icons.tv_rounded,
+                  title: '电视遥控模式',
+                  showDivider: false,
+                  trailing: Switch(
+                    value: enabled,
+                    onChanged: (bool value) =>
+                        unawaited(saveTvControlMode(value)),
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                );
+              },
             ),
           ],
         ),

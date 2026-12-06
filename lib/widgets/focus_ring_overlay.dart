@@ -1,5 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../app_state/tv_prefs.dart';
 import '../theme/app_colors.dart';
 
 /// 全局焦点指示层。
@@ -11,10 +13,20 @@ import '../theme/app_colors.dart';
 /// 与其给每个可聚焦组件单独包一层描边（漏一个就少一处提示），这里在
 /// [Navigator] 之上统一绘制：监听 [FocusManager] 的焦点变化，取当前焦点
 /// 节点的 RenderBox 矩形，在其上画一圈品牌色描边。所有路由、所有组件一次覆盖。
+///
+/// 是否绘制由「电视遥控模式」开关（[tvControlModeNotifier]）决定：桌面
+/// 键鼠有悬停与光标，默认不画；电视 / 手动开启后才需要（issue #88）。
 class FocusRingOverlay extends StatefulWidget {
-  const FocusRingOverlay({super.key, required this.child});
+  const FocusRingOverlay({
+    super.key,
+    required this.child,
+    this.tvControlEnabled,
+  });
 
   final Widget child;
+
+  /// 覆盖开关来源（测试注入用）。缺省读全局 [tvControlModeNotifier]。
+  final ValueListenable<bool>? tvControlEnabled;
 
   @override
   State<FocusRingOverlay> createState() => _FocusRingOverlayState();
@@ -27,18 +39,24 @@ class _FocusRingOverlayState extends State<FocusRingOverlay> {
   /// 帧回调已排队标记：滚动通知一帧能来很多次，只算一次。
   bool _syncScheduled = false;
 
+  ValueListenable<bool> get _tvControlEnabled =>
+      widget.tvControlEnabled ?? tvControlModeNotifier;
+
   @override
   void initState() {
     super.initState();
     FocusManager.instance.addListener(_sync);
     // 触屏与键鼠的切换同样要重算：触屏不画描边。
     FocusManager.instance.addHighlightModeListener(_onHighlightModeChanged);
+    // 开关切换要立即生效，不用等下一次焦点变化。
+    _tvControlEnabled.addListener(_sync);
   }
 
   @override
   void dispose() {
     FocusManager.instance.removeListener(_sync);
     FocusManager.instance.removeHighlightModeListener(_onHighlightModeChanged);
+    _tvControlEnabled.removeListener(_sync);
     _rect.dispose();
     super.dispose();
   }
@@ -91,8 +109,9 @@ class _FocusRingOverlayState extends State<FocusRingOverlay> {
     final FocusNode? node = FocusManager.instance.primaryFocus;
     Rect? next;
 
-    // 触屏交互只靠按压反馈，不画焦点描边（遥控器 / 键鼠才需要）。
+    // 三重门控：开关打开 + 传统键鼠/遥控交互（触屏不画）+ 非文本输入。
     final bool showRing =
+        _tvControlEnabled.value &&
         FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
 
     final BuildContext? ctx = node?.context;

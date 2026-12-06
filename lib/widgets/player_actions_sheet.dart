@@ -1,5 +1,9 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../app_state/tv_prefs.dart';
 import '../theme/app_colors.dart';
 
 /// 移动端播放页的「播放设置」弹层。
@@ -164,6 +168,21 @@ class _PlayerActionsSheetState extends State<PlayerActionsSheet> {
                 },
               ),
             ),
+            // 「电视遥控模式」：与设置页同一开关，播放中也能快速切换
+            // （issue #88）。iOS 是触屏无遥控场景，不展示。
+            if (!kIsWeb && defaultTargetPlatform != TargetPlatform.iOS)
+              ValueListenableBuilder<bool>(
+                valueListenable: tvControlModeNotifier,
+                builder: (BuildContext context, bool enabled, _) => _SheetRow(
+                  icon: Icons.tv_rounded,
+                  label: '电视遥控模式',
+                  trailing: _SheetSwitch(
+                    value: enabled,
+                    onChanged: (bool value) =>
+                        unawaited(saveTvControlMode(value)),
+                  ),
+                ),
+              ),
             _VolumeRow(
               volume: _muted ? 0 : _volume,
               muted: _muted,

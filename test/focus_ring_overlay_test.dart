@@ -1,13 +1,16 @@
+import 'package:apexduanju/app_state/tv_prefs.dart';
 import 'package:apexduanju/theme/app_theme.dart';
 import 'package:apexduanju/widgets/focus_ring_overlay.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// 全局焦点描边的三条硬要求：
+/// 全局焦点描边的硬要求：
 ///
 /// - 焦点控件滚动后描边要跟着走（原来只在焦点变化时量一次，坐标会停在原处）；
 /// - 触屏交互不该被强制高亮；
-/// - 文本输入自己会画光标，不额外描边。
+/// - 文本输入自己会画光标，不额外描边；
+/// - 只受「电视遥控模式」开关控制（issue #88），不再看平台写死。
 void main() {
   const Key buttonKey = Key('ring-target');
 
@@ -15,17 +18,23 @@ void main() {
     // 默认自动策略在测试平台（安卓）下是 touch，描边本来就不该出现。
     FocusManager.instance.highlightStrategy =
         FocusHighlightStrategy.alwaysTraditional;
+    // 旧用例默认描边可用：全局开关出厂是关的，这里临时打开，结束恢复。
+    tvControlModeNotifier.value = true;
   });
 
   tearDown(() {
     FocusManager.instance.highlightStrategy = FocusHighlightStrategy.automatic;
+    tvControlModeNotifier.value = false;
   });
 
-  Widget app(Widget home) {
+  /// 描边组件读的开关来源可注入：这里统一用本地 notifier，不碰全局。
+  Widget app(Widget home, {ValueListenable<bool>? tvControlEnabled}) {
     return MaterialApp(
       theme: AppTheme.light,
-      builder: (BuildContext context, Widget? child) =>
-          FocusRingOverlay(child: child ?? const SizedBox.shrink()),
+      builder: (BuildContext context, Widget? child) => FocusRingOverlay(
+        tvControlEnabled: tvControlEnabled,
+        child: child ?? const SizedBox.shrink(),
+      ),
       home: home,
     );
   }
@@ -34,6 +43,7 @@ void main() {
     WidgetTester tester,
     Widget child, {
     ScrollController? controller,
+    ValueListenable<bool>? tvControlEnabled,
   }) async {
     tester.view.physicalSize = const Size(400, 600);
     tester.view.devicePixelRatio = 1;
@@ -46,6 +56,7 @@ void main() {
             children: <Widget>[child, const SizedBox(height: 1600)],
           ),
         ),
+        tvControlEnabled: tvControlEnabled,
       ),
     );
     await tester.pumpAndSettle();
@@ -166,5 +177,51 @@ void main() {
 
     expect(FocusManager.instance.primaryFocus?.context, isNotNull);
     expect(ringPainter(), findsNothing, reason: '输入框只显示自己的光标');
+  });
+
+  testWidgets('电视遥控模式关闭时不画描边（桌面端默认关）', (WidgetTester tester) async {
+    final ValueNotifier<bool> enabled = ValueNotifier<bool>(false);
+    addTearDown(enabled.dispose);
+    await pumpScrollable(
+      tester,
+      ElevatedButton(
+        key: buttonKey,
+        onPressed: () {},
+        child: const Text('目标'),
+      ),
+      tvControlEnabled: enabled,
+    );
+
+    Focus.of(tester.element(find.text('目标'))).requestFocus();
+    await tester.pumpAndSettle();
+
+    expect(
+      ringPainter(),
+      findsNothing,
+      reason: '开关关闭时无论什么平台都不画描边（issue #88）',
+    );
+  });
+
+  testWidgets('电视遥控模式开启后聚焦控件画描边', (WidgetTester tester) async {
+    final ValueNotifier<bool> enabled = ValueNotifier<bool>(true);
+    addTearDown(enabled.dispose);
+    await pumpScrollable(
+      tester,
+      ElevatedButton(
+        key: buttonKey,
+        onPressed: () {},
+        child: const Text('目标'),
+      ),
+      tvControlEnabled: enabled,
+    );
+
+    Focus.of(tester.element(find.text('目标'))).requestFocus();
+    await tester.pumpAndSettle();
+
+    expect(ringPainter(), findsOneWidget, reason: '遥控器场景需要可见焦点');
+    // 运行中把开关关掉要立即生效，不用等焦点再变。
+    enabled.value = false;
+    await tester.pumpAndSettle();
+    expect(ringPainter(), findsNothing, reason: '切换开关应即时生效');
   });
 }

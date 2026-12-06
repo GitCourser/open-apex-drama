@@ -17,8 +17,10 @@ import 'app_state/playback_prefs.dart';
 import 'app_state/privacy_prefs.dart';
 import 'app_state/profile.dart';
 import 'app_state/search_history.dart';
+import 'app_state/tv_prefs.dart';
 import 'dev/perf_probe.dart';
 import 'providers/data_providers.dart';
+import 'services/device_profile.dart';
 import 'services/diagnostic_log.dart';
 import 'services/runtime_config.dart';
 import 'services/telemetry_service.dart';
@@ -71,6 +73,7 @@ Future<void> main() async {
   await loadPrivacyPrefs();
   await loadCastPrefs();
   await loadDownloadPrefs();
+  await loadTvPrefs();
   // 先把磁盘里的运行时配置应用上（很快），保证 SDK 客户端创建时已经知道
   // 签名服务地址；网络刷新放到 runApp 之后，不阻塞启动。
   final bool sdkAvailable = !Platform.isLinux;
@@ -93,4 +96,14 @@ Future<void> main() async {
       child: const ApexApp(),
     ),
   );
+  // 安卓端探测电视环境：是电视 / 盒子且用户从未设置过，才自动开启
+  // 「电视遥控模式」。异步且在 runApp 之后，不阻塞启动（issue #88）。
+  unawaited(_autoDetectTvControl());
+}
+
+Future<void> _autoDetectTvControl() async {
+  if (!await detectTvEnvironment()) {
+    return;
+  }
+  await autoEnableTvControlOnTv();
 }
