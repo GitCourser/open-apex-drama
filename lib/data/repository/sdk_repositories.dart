@@ -114,6 +114,11 @@ class SdkCatalogRepository implements CatalogRepository {
           for (final SeriesSummary item in dramas)
             dramaFromSummary(
               item,
+              // 搜索摘要不带类型；批量详情里有 content_type，
+              // 电影 / 漫剧在结果页就能标对，不用等点进详情。
+              kind: kindForContentType(
+                details[item.id]?.series?.contentType.value ?? 0,
+              ),
               coverUrl: details[item.id]?.series?.coverUrl,
               seasonCount: _seasonCountFor(item.id, details[item.id]),
               isMultiSeason:
