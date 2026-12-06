@@ -29,6 +29,15 @@ import 'services/telemetry_service.dart';
 /// 已接入 SDK 的平台仍可在 SDK 调试页手动切换。
 const bool _useMock = bool.fromEnvironment('USE_MOCK');
 
+/// Linux 的 SDK 原生桥：openhongguo 插件的 linux 实现随 pub 依赖编入，
+/// 构建期把 Go 核心编成 libopenhongguo.so，四个平台都有桥可用。
+/// 仅当裁剪构建显式传 `--dart-define=LINUX_SDK_BRIDGE=false` 时才按
+/// 无桥处理（Linux 回退演示数据）；其余平台不受影响。
+const bool _linuxSdkBridge = bool.fromEnvironment(
+  'LINUX_SDK_BRIDGE',
+  defaultValue: true,
+);
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final DiagnosticLog diagnostics = DiagnosticLog.instance;
@@ -76,7 +85,8 @@ Future<void> main() async {
   await loadTvPrefs();
   // 先把磁盘里的运行时配置应用上（很快），保证 SDK 客户端创建时已经知道
   // 签名服务地址；网络刷新放到 runApp 之后，不阻塞启动。
-  final bool sdkAvailable = !Platform.isLinux;
+  // Linux 自本版起有原生桥（见 [_linuxSdkBridge]），只有裁剪构建才回退演示数据。
+  final bool sdkAvailable = !Platform.isLinux || _linuxSdkBridge;
   if (sdkAvailable) {
     await RuntimeConfig.applyCached();
     unawaited(RuntimeConfig.load());

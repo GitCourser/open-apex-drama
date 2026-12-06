@@ -9,7 +9,7 @@
 | Windows | Visual Studio 2022「使用 C++ 的桌面开发」工作负载，运行需 Win10/11 x64 |
 | Windows 打包 | 可选 Inno Setup 6（脚本在标准安装路径和 `../.tooling/InnoSetup6/` 下自动查找 ISCC，找不到时只出 zip 不出 setup.exe） |
 | macOS | 完整 Xcode（只有命令行工具不够，`flutter build macos` 会直接报 `Xcode not installed`）+ Go 1.22 以上，运行需 macOS 13.0+ |
-| Linux（实验性） | Flutter Linux 桌面工具链、GTK 3 和 libmpv |
+| Linux（实验性） | Flutter Linux 桌面工具链、GTK 3、libmpv，以及 Go 1.22 以上（构建期编 SDK 原生桥） |
 
 构建配置已接入国内镜像（Gradle 腾讯源 + 阿里云 maven），见 `android/build.gradle.kts` 与 `android/settings.gradle.kts`。
 
@@ -30,7 +30,7 @@ powershell -ExecutionPolicy Bypass -File tool\package_windows.ps1
 
 ## Linux 桌面开发
 
-在 Ubuntu 24.04 或 Debian 12 上安装构建依赖和播放运行库，再启动模拟数据版：
+在 Ubuntu 24.04 或 Debian 12 上安装构建依赖和播放运行库（Go 在 PATH 里，或用 `GO=/path/to/go` 指定）：
 
 ```bash
 sudo apt-get install clang cmake ninja-build pkg-config libgtk-3-dev libstdc++-12-dev libmpv-dev libepoxy-dev
@@ -39,7 +39,11 @@ flutter run -d linux
 flutter build linux --release
 ```
 
-可执行文件和运行资源位于 `build/linux/<架构>/release/bundle/`。当前 Linux 使用内置模拟数据，SDK 尚无 Linux 原生桥接。
+可执行文件和运行资源位于 `build/linux/<架构>/release/bundle/`。Linux 与其余平台一样走 SDK
+直连：`openhongguo` 插件的 `linux/` 实现在构建期用 Go 把 SDK 核心编成
+`libopenhongguo.so`，再随插件拷进 bundle（源码目录只读，编译产物落在 CMake binary dir）。
+首次构建会多花一两分钟编 Go 核心；`--dart-define=USE_MOCK=true` 仍可启动纯演示数据版，
+`--dart-define=LINUX_SDK_BRIDGE=false` 则用于不含原生桥的裁剪构建。
 
 Linux 实验版的观看历史和收藏保存在本机，WebDAV 云同步显示「敬请期待」。应用内更新将在提供 Linux 发布包后开放。
 
@@ -168,6 +172,9 @@ Dart (package:openhongguo)
   `pub get` 后即可构建运行，含最新播放协议修复
 - Windows：fork 内含 cgo DLL 桥接与预编译 openhongguo.dll，源码构建完整可用；
   桥接的构建说明见 fork 仓库 `bindings/flutter/windows/BUILD_DLL.md`
+- Linux：fork 内含 `bindings/flutter/linux` 插件实现（C++ MethodChannel 桥），构建期用
+  Go 1.22 以上把 SDK 核心编成 `libopenhongguo.so`，只支持 x86_64（构建时校验）
+- macOS：不走插件，由 Runner 自己实现同名通道（见上文「macOS 的 SDK 接入方式」）
 - 升级 SDK：在 fork 同步上游最新代码（或合入所需上游 PR）后，手动更新 `pubspec.yaml` 中该依赖的 `ref`
 - **重建 Android 原生库必须用 Go 1.26.3 及以上**：Go 1.26.0/1.26.1 在 32 位
   Android 8.0–10（API 26–29）上会调用被 seccomp 拦截的 `futex_time64`，进程收到
