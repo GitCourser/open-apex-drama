@@ -8,6 +8,7 @@ import '../data/mock_data.dart';
 import '../data/recommend_rotation.dart';
 import '../models/drama.dart';
 import '../models/playback.dart';
+import '../providers/download_providers.dart';
 import '../models/series_detail.dart';
 import '../providers/data_providers.dart';
 import '../providers/watch_providers.dart';
@@ -212,6 +213,19 @@ class _DramaDetailScreenState extends ConsumerState<DramaDetailScreen> {
                                   setState(() => _selectedEpisode = ep);
                                   playAt(ep);
                                 },
+                                onDownloadEpisode: (EpisodeInfo ep) {
+                                  ref
+                                      .read(downloadManagerProvider)
+                                      .enqueue(drama, ep);
+                                  ScaffoldMessenger.of(context)
+                                    ..hideCurrentSnackBar()
+                                    ..showSnackBar(
+                                      SnackBar(
+                                        content:
+                                            Text('已加入下载：第${ep.number}集'),
+                                      ),
+                                    );
+                                },
                                 seasons: showSeasons
                                     ? seasons
                                     : const <SeasonInfo>[],
@@ -248,6 +262,7 @@ class _DramaDetailScreenState extends ConsumerState<DramaDetailScreen> {
                               const SizedBox(height: 14),
                               if (_tabIndex == 0)
                                 _EpisodeSection(
+                                  drama: drama,
                                   episodes: episodesAsync.value,
                                   isLoading: episodesAsync.isLoading,
                                   selectedEpisode: episode,
@@ -648,6 +663,7 @@ class _DetailHead extends StatelessWidget {
 /// 兼顾滚动长度与首屏渲染成本。
 class _EpisodeSection extends StatefulWidget {
   const _EpisodeSection({
+    required this.drama,
     required this.episodes,
     required this.isLoading,
     required this.selectedEpisode,
@@ -658,6 +674,9 @@ class _EpisodeSection extends StatefulWidget {
     this.selectedSeasonIndex = 0,
     this.onSelectSeason,
   });
+
+  /// 所属剧：长按集号下载时要用剧 id 与剧名建下载任务。
+  final Drama drama;
 
   /// 真实分集列表；null 表示还在加载（此时用 [fallbackEpisodes] 占位）。
   final List<EpisodeInfo>? episodes;
@@ -684,11 +703,18 @@ class _EpisodeSectionState extends State<_EpisodeSection> {
 
   bool _expanded = false;
 
+  /// 「批量下载」选择模式：点集号变成勾选，底部确认按钮统一入队。
+  bool _downloadSelectMode = false;
+  final Set<int> _downloadSelected = <int>{};
+
   @override
   void didUpdateWidget(covariant _EpisodeSection oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.selectedSeasonIndex != widget.selectedSeasonIndex) {
       _expanded = false; // 换季回到折叠态，避免一进来就铺满几百个按钮
+      // 换季同时清掉批量勾选：集号按季重新从 1 开始，保留会勾到新季的同号集。
+      _downloadSelectMode = false;
+      _downloadSelected.clear();
     }
   }
 
@@ -699,6 +725,59 @@ class _EpisodeSectionState extends State<_EpisodeSection> {
       return true;
     }
     return episodes[index].playable;
+  }
+
+  /// 长按集号：把这一集加入下载队列。
+  void _downloadAt(BuildContext context, int index) {
+    final List<EpisodeInfo>? episodes = widget.episodes;
+    if (episodes == null || index >= episodes.length) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('分集信息还没有就绪，稍后再试')),
+      );
+      return;
+    }
+    final EpisodeInfo episode = episodes[index];
+    if (!episode.playable) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('该集暂不可下载')),
+      );
+      return;
+    }
+    final DownloadManager manager =
+        ProviderScope.containerOf(context).read(downloadManagerProvider);
+    manager.enqueue(widget.drama, episode);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text('已加入下载：第${episode.number}集')));
+  }
+
+  /// 批量下载勾选的集：按集号找到 EpisodeInfo 逐个入队。
+  void _downloadSelectedEpisodes(BuildContext context) {
+    final List<EpisodeInfo>? episodes = widget.episodes;
+    if (episodes == null) {
+      return;
+    }
+    final DownloadManager manager =
+        ProviderScope.containerOf(context).read(downloadManagerProvider);
+    int queued = 0;
+    for (final int number in _downloadSelected) {
+      if (number - 1 >= episodes.length) {
+        continue;
+      }
+      final EpisodeInfo episode = episodes[number - 1];
+      if (!episode.playable) {
+        continue;
+      }
+      manager.enqueue(widget.drama, episode);
+      queued++;
+    }
+    setState(() {
+      _downloadSelectMode = false;
+      _downloadSelected.clear();
+    });
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text('已加入下载 $queued 集')));
   }
 
   @override
@@ -736,7 +815,39 @@ class _EpisodeSectionState extends State<_EpisodeSection> {
               color: Colors.white.withValues(alpha: 0.60),
             ),
           )
-        else
+        else ...<Widget>[
+          Row(
+            children: <Widget>[
+              const Spacer(),
+              TextButton.icon(
+                onPressed: () => setState(() {
+                  _downloadSelectMode = !_downloadSelectMode;
+                  _downloadSelected.clear();
+                }),
+                icon: Icon(
+                  _downloadSelectMode
+                      ? Icons.close_rounded
+                      : Icons.download_rounded,
+                  size: 16,
+                ),
+                label: Text(
+                  _downloadSelectMode ? '取消' : '批量下载',
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+            ],
+          ),
+          if (_downloadSelectMode)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                '点选要缓存的集（长按单集也可直接下载）',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: Colors.white.withValues(alpha: 0.48),
+                ),
+              ),
+            ),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -744,9 +855,20 @@ class _EpisodeSectionState extends State<_EpisodeSection> {
               for (int index = 0; index < visible; index++)
                 _EpisodeChip(
                   number: index + 1,
-                  selected: index + 1 == widget.selectedEpisode,
+                  selected: _downloadSelectMode
+                      ? _downloadSelected.contains(index + 1)
+                      : index + 1 == widget.selectedEpisode,
                   enabled: _playableAt(index),
+                  onLongPress: () => _downloadAt(context, index),
                   onTap: () {
+                    if (_downloadSelectMode) {
+                      setState(() {
+                        if (!_downloadSelected.add(index + 1)) {
+                          _downloadSelected.remove(index + 1);
+                        }
+                      });
+                      return;
+                    }
                     if (!_playableAt(index)) {
                       ScaffoldMessenger.of(context)
                         ..hideCurrentSnackBar()
@@ -760,6 +882,21 @@ class _EpisodeSectionState extends State<_EpisodeSection> {
                 ),
             ],
           ),
+          if (_downloadSelectMode && _downloadSelected.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 12),
+            AppPillButton(
+              label: '下载选中的 ${_downloadSelected.length} 集',
+              icon: Icons.download_rounded,
+              onPressed: () => _downloadSelectedEpisodes(context),
+              expand: true,
+              height: 46,
+              radius: 12,
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              horizontalPadding: 20,
+            ),
+          ],
+        ],
         if (total > visible) ...<Widget>[
           const SizedBox(height: 10),
           Center(
@@ -793,11 +930,15 @@ class _EpisodeChip extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.enabled = true,
+    this.onLongPress,
   });
 
   final int number;
   final bool selected;
   final VoidCallback onTap;
+
+  /// 长按触发下载该集；为空时不响应长按。
+  final VoidCallback? onLongPress;
 
   /// false 表示服务端禁止播放该集，置灰但仍可点（点了给提示）。
   final bool enabled;
@@ -815,6 +956,7 @@ class _EpisodeChip extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
+        onLongPress: onLongPress,
         child: SizedBox(
           width: 44,
           height: 44,

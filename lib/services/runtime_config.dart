@@ -9,9 +9,9 @@ import '../app_state/project_info.dart';
 
 /// 播放取址通道。
 ///
-/// 服务端对播放接口的放行是按通道、按时间窗切换的：某一轮只有 V5 可用，
-/// 下一轮只有 video_tab 可用（2026-12-02 实测）。所以通道不写死在代码里，
-/// 而是由仓库里的 `runtime.json` 远程指定，切通道不用重新发版。
+/// 服务端对播放取址的放行会随时段在通道之间切换，某条能用、另一条全空的情况
+/// 反复出现过。所以通道不写死在代码里，而是由仓库里的 `runtime.json` 远程指定，
+/// 切通道不用重新发版。
 enum PlaybackChannel {
   /// 回退链：V5 → video_tab → 旧播放接口。
   auto(''),
@@ -22,7 +22,7 @@ enum PlaybackChannel {
   /// 只用 video_tab 通道。
   videoTab('video_tab'),
 
-  /// 只用旧播放接口（reading.snssdk.com，官方客户端 2026-12-02 实际在用的通道）。
+  /// 只用旧播放接口。
   legacy('legacy');
 
   const PlaybackChannel(this.wire);

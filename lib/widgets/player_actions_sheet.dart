@@ -16,6 +16,9 @@ Future<void> showPlayerActionsSheet(
   required String qualityLabel,
   required VoidCallback onQuality,
   required VoidCallback onDanmakuSettings,
+  required String downloadLabel,
+  required bool downloadDone,
+  VoidCallback? onDownload,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -30,6 +33,9 @@ Future<void> showPlayerActionsSheet(
       qualityLabel: qualityLabel,
       onQuality: onQuality,
       onDanmakuSettings: onDanmakuSettings,
+      downloadLabel: downloadLabel,
+      downloadDone: downloadDone,
+      onDownload: onDownload,
     ),
   );
 }
@@ -45,6 +51,9 @@ class PlayerActionsSheet extends StatefulWidget {
     required this.qualityLabel,
     required this.onQuality,
     required this.onDanmakuSettings,
+    required this.downloadLabel,
+    required this.downloadDone,
+    this.onDownload,
   });
 
   final bool autoPlay;
@@ -55,6 +64,12 @@ class PlayerActionsSheet extends StatefulWidget {
   final String qualityLabel;
   final VoidCallback onQuality;
   final VoidCallback onDanmakuSettings;
+
+  /// 下载行的状态文案（下载本集 / 下载中… / 已下载）；[downloadDone] 为
+  /// true 时行不可点。
+  final String downloadLabel;
+  final bool downloadDone;
+  final VoidCallback? onDownload;
 
   @override
   State<PlayerActionsSheet> createState() => _PlayerActionsSheetState();
@@ -127,6 +142,16 @@ class _PlayerActionsSheetState extends State<PlayerActionsSheet> {
               icon: Icons.subtitles_rounded,
               label: '弹幕设置',
               onTap: () => _dismissThen(widget.onDanmakuSettings),
+            ),
+            _SheetRow(
+              icon: widget.downloadDone
+                  ? Icons.download_done_rounded
+                  : Icons.download_rounded,
+              label: '下载本集',
+              value: widget.downloadLabel,
+              onTap: widget.downloadDone || widget.onDownload == null
+                  ? null
+                  : () => _dismissThen(widget.onDownload!),
             ),
             _SheetRow(
               icon: Icons.play_circle_outline_rounded,
