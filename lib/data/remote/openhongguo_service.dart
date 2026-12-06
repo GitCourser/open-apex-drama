@@ -5,6 +5,7 @@ import 'package:openhongguo/openhongguo.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../services/diagnostic_log.dart';
 import '../../services/runtime_config.dart';
 
 /// 水果端 SDK 客户端单例。
@@ -36,6 +37,8 @@ class OpenhongguoService {
       return;
     }
     _signerFallback = true;
+    // 幂等保证只记一次：签名服务不可用是排查播放链路的关键事件。
+    DiagnosticLog.instance.record('signer_fallback');
     unawaited(resetClient());
   }
 

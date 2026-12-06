@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/local/watch_store.dart';
+import '../services/net_diagnostics.dart';
 import '../services/watch_sync_service.dart';
 import '../services/webdav_client.dart';
 import '../services/webdav_sync_settings.dart';
@@ -192,11 +193,11 @@ class WebDavSyncController extends AsyncNotifier<WebDavSyncState> {
       );
       return message;
     } on WebDavException catch (error) {
-      return _fail(settings, error.message);
+      return _fail(settings, error.message, error);
     } on WatchSyncFormatException catch (error) {
-      return _fail(settings, error.message);
+      return _fail(settings, error.message, error);
     } catch (error) {
-      return _fail(settings, '同步失败：$error');
+      return _fail(settings, '同步失败：$error', error);
     } finally {
       _running = false;
       if (_pending && !_disposed) {
@@ -214,7 +215,11 @@ class WebDavSyncController extends AsyncNotifier<WebDavSyncState> {
     await WatchSyncService(config: config).testConnection();
   }
 
-  String _fail(WebDavSyncSettings settings, String message) {
+  String _fail(WebDavSyncSettings settings, String message, [Object? error]) {
+    if (error != null) {
+      // 失败有冷却静默期，这里留痕才能事后看到失败规律。
+      recordNetError(op: NetOp.sync, error: error);
+    }
     _lastFailureAt = DateTime.now();
     _settings = (_settings ?? settings).copyWith(lastSyncOk: false);
     unawaited(_settings!.save());
