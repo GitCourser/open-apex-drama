@@ -449,7 +449,9 @@ class _RightEpisodePanelState extends State<_RightEpisodePanel> {
           if (widget.seasons.isNotEmpty) ...<Widget>[
             const SizedBox(height: 12),
             _DownTo(
-              target: _firstRangeFocus,
+              // ≤30 集只有一页，不会渲染快捷区间栏：这时 ↓ 要直接落到
+              // 选集网格，否则焦点交给一个根本不存在的节点，按键被吞掉。
+              target: rangeCount > 1 ? _firstRangeFocus : _firstGridFocus,
               child: _DesktopSeasonBar(
                 seasons: widget.seasons,
                 selectedIndex: widget.selectedSeasonIndex,
@@ -865,7 +867,9 @@ class _DownTo extends StatelessWidget {
             event.logicalKey != LogicalKeyboardKey.arrowDown) {
           return KeyEventResult.ignored;
         }
-        if (!target.canRequestFocus) {
+        // 目标没挂到树上（该分区这一版没渲染，例如只有一页时没有区间栏）
+        // 时不能吞掉按键：交还给默认的几何遍历。
+        if (!target.canRequestFocus || target.context == null) {
           return KeyEventResult.ignored;
         }
         target.requestFocus();

@@ -15,6 +15,7 @@ import '../app_state/profile.dart';
 import '../providers/sync_providers.dart';
 import '../services/diagnostic_log.dart';
 import '../services/update_prompt.dart';
+import '../services/update_service.dart';
 import '../services/webdav_sync_settings.dart';
 import '../theme/app_colors.dart';
 import '../widgets/ambient_glow.dart';
@@ -132,6 +133,37 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   /// 设置页右侧状态：未配置 / 当前同步方式简称。
+  Widget _webDavTile(BuildContext context, WebDavSyncState? syncState) {
+    final bool supported = WebDavSyncController.isSupported;
+    return SettingTile(
+      icon: Icons.cloud_sync_outlined,
+      title: 'WebDAV 云同步',
+      value: _syncSummary(syncState),
+      trailing: supported
+          ? null
+          : Text(
+              WebDavSyncController.unavailableMessage,
+              style: TextStyle(
+                color: context.colors.textSecondary,
+                fontSize: 12,
+              ),
+            ),
+      showDivider: false,
+      onTap: supported ? () => openWebDavSync(context) : null,
+    );
+  }
+
+  Widget _updateTile() {
+    return SettingTile(
+      icon: Icons.system_update_rounded,
+      title: '检查更新',
+      value: _checkingUpdate
+          ? '检查中…'
+          : (_currentVersion.isEmpty ? null : 'v$_currentVersion'),
+      onTap: _checkingUpdate ? null : _checkUpdate,
+    );
+  }
+
   String? _syncSummary(WebDavSyncState? state) {
     if (state == null) {
       return null;
@@ -308,7 +340,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final AppColors colors = context.colors;
     final bool isWide = MediaQuery.sizeOf(context).width >= 840;
     final double horizontal = horizontalFormPadding(context);
-    final WebDavSyncState? syncState = ref.watch(webDavSyncProvider).value;
+    final WebDavSyncState? syncState = WebDavSyncController.isSupported
+        ? ref.watch(webDavSyncProvider).value
+        : null;
 
     return Scaffold(
       backgroundColor: colors.page,
@@ -367,13 +401,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   const SizedBox(height: 16),
                   SettingsGroup(
                     children: <Widget>[
-                      SettingTile(
-                        icon: Icons.cloud_sync_outlined,
-                        title: 'WebDAV 云同步',
-                        value: _syncSummary(syncState),
-                        showDivider: false,
-                        onTap: () => openWebDavSync(context),
-                      ),
+                      _webDavTile(context, syncState),
                     ],
                   ),
                   const SizedBox(height: 16),
@@ -429,16 +457,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             );
                           },
                         ),
-                      SettingTile(
-                        icon: Icons.system_update_rounded,
-                        title: '检查更新',
-                        value: _checkingUpdate
-                            ? '检查中…'
-                            : (_currentVersion.isEmpty
-                                  ? null
-                                  : 'v$_currentVersion'),
-                        onTap: _checkingUpdate ? null : _checkUpdate,
-                      ),
+                      if (UpdateService.isSupported) _updateTile(),
                       SettingTile(
                         icon: Icons.lock_outline_rounded,
                         title: '隐私设置',
@@ -448,7 +467,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         valueListenable: profileNotifier,
                         builder: (BuildContext context, UserProfile profile, _) {
                           // 默认隐藏调试入口，仅「上玄」可见。
-                          if (profile.nickname.trim() != _debugNickname) {
+                          if (Platform.isLinux ||
+                              profile.nickname.trim() != _debugNickname) {
                             return const SizedBox.shrink();
                           }
                           return SettingTile(
@@ -690,13 +710,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 );
               },
             ),
-            SettingTile(
-              icon: Icons.cloud_sync_outlined,
-              title: 'WebDAV 云同步',
-              value: _syncSummary(syncState),
-              showDivider: false,
-              onTap: () => openWebDavSync(context),
-            ),
+            _webDavTile(context, syncState),
           ],
         ),
       ],
@@ -726,7 +740,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ValueListenableBuilder<UserProfile>(
           valueListenable: profileNotifier,
           builder: (BuildContext context, UserProfile profile, _) {
-            if (profile.nickname.trim() != _debugNickname) {
+            if (Platform.isLinux || profile.nickname.trim() != _debugNickname) {
               return const SizedBox.shrink();
             }
             return SettingsGroup(
@@ -749,14 +763,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _ => <Widget>[
         SettingsGroup(
           children: <Widget>[
-            SettingTile(
-              icon: Icons.system_update_rounded,
-              title: '检查更新',
-              value: _checkingUpdate
-                  ? '检查中…'
-                  : (_currentVersion.isEmpty ? null : 'v$_currentVersion'),
-              onTap: _checkingUpdate ? null : _checkUpdate,
-            ),
+            if (UpdateService.isSupported) _updateTile(),
             SettingTile(
               icon: Icons.info_outline_rounded,
               title: '关于我们',

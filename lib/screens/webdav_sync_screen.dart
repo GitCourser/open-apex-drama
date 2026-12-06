@@ -12,6 +12,9 @@ import '../widgets/page_layout.dart';
 
 /// 打开 WebDAV 云同步管理页（设置页与追剧页右上角设置图标共用）。
 Future<void> openWebDavSync(BuildContext context) {
+  if (!WebDavSyncController.isSupported) {
+    return Future<void>.value();
+  }
   return Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (BuildContext _) => const WebDavSyncScreen(),

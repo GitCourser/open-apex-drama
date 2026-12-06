@@ -26,6 +26,9 @@ class UpdatePrompt {
     required String currentVersion,
     bool silent = false,
   }) async {
+    if (!UpdateService.isSupported) {
+      return;
+    }
     UpdateInfo? update;
     String? error;
     try {

@@ -54,8 +54,9 @@ void main() {
   Future<void> pumpPlayer(
     WidgetTester tester, {
     PlaybackRepository? playback,
+    Size size = const Size(1280, 720),
   }) async {
-    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
@@ -82,6 +83,31 @@ void main() {
         .widget<AnimatedOpacity>(find.byKey(const Key('player-controls')))
         .opacity;
   }
+
+  test('安卓片头预取在剩 30 秒且当前集缓冲充足时开始', () {
+    bool eligible(int remaining, int ahead) => shouldPrefetchAndroidHead(
+      remaining: Duration(seconds: remaining),
+      bufferedAhead: Duration(seconds: ahead),
+    );
+    expect(eligible(31, 10), isFalse);
+    expect(eligible(30, 2), isTrue);
+    expect(eligible(29, 1), isFalse);
+    expect(eligible(7, 2), isTrue);
+    expect(eligible(1, 2), isFalse);
+  });
+
+  testWidgets('安卓竖屏自动下一集复用已出画的播放器并立即开流', (tester) async {
+    await pumpPlayer(tester, size: const Size(390, 844));
+    final player = created.single;
+    player.emitVideoSize(360, 640);
+    await tester.pump();
+    player.emitEpisodeEnd();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(created, hasLength(1));
+    expect(player.calls.where((call) => call.startsWith('open:')), hasLength(2));
+    await settle(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('片尾自动连播不唤出控制层，也不闪加载圈', (WidgetTester tester) async {
     await pumpPlayer(tester);
@@ -155,8 +181,9 @@ void main() {
     await tester.pump();
     expect(controlsOpacity(tester), 0, reason: '过渡期先收起');
 
-    // 第二次取分集永远不返回：10 秒兜底应把控制层放出来。
+    // 下一集取址永远不返回：10 秒兜底应把控制层放出来。
     await tester.pump(const Duration(seconds: 11));
+    await tester.pump(const Duration(milliseconds: 250));
     expect(controlsOpacity(tester), greaterThan(0.5));
   });
 
@@ -250,17 +277,13 @@ void main() {
   });
 }
 
-/// 第一次正常返回分集，之后永远挂起：模拟连播启动时解析卡死。
+/// 下一集取址一直挂起，模拟连播启动时解析卡死。
 class _HangingPlaybackRepository extends MockPlaybackRepository {
-  int _episodeCalls = 0;
-
   @override
-  Future<List<EpisodeInfo>> episodes(String seriesId) {
-    _episodeCalls++;
-    if (_episodeCalls == 1) {
-      return super.episodes(seriesId);
-    }
-    return Completer<List<EpisodeInfo>>().future;
+  Future<PlaybackBundle> resolve(String episodeId) {
+    return episodeId.endsWith('-ep2')
+        ? Completer<PlaybackBundle>().future
+        : super.resolve(episodeId);
   }
 }
 

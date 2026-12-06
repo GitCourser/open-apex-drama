@@ -9,6 +9,7 @@
 | Windows | Visual Studio 2022「使用 C++ 的桌面开发」工作负载，运行需 Win10/11 x64 |
 | Windows 打包 | 可选 Inno Setup 6（脚本在标准安装路径和 `../.tooling/InnoSetup6/` 下自动查找 ISCC，找不到时只出 zip 不出 setup.exe） |
 | macOS | 完整 Xcode（只有命令行工具不够，`flutter build macos` 会直接报 `Xcode not installed`）+ Go 1.22 以上，运行需 macOS 13.0+ |
+| Linux（实验性） | Flutter Linux 桌面工具链、GTK 3 和 libmpv |
 
 构建配置已接入国内镜像（Gradle 腾讯源 + 阿里云 maven），见 `android/build.gradle.kts` 与 `android/settings.gradle.kts`。
 
@@ -25,6 +26,31 @@ powershell -ExecutionPolicy Bypass -File tool\package_windows.ps1
                                       # Windows 打包：便携版 zip + Inno Setup 安装器（产物在 dist/）
 ./tool/build_macos_sdk.sh             # macOS：Go SDK → universal 静态库（macos/Frameworks/）
 ./tool/package_macos.sh               # macOS 打包：编 SDK + 构建 + ad-hoc 签名 + zip（产物在 dist/）
+```
+
+## Linux 桌面开发
+
+在 Ubuntu 24.04 或 Debian 12 上安装构建依赖和播放运行库，再启动模拟数据版：
+
+```bash
+sudo apt-get install clang cmake ninja-build pkg-config libgtk-3-dev libstdc++-12-dev libmpv-dev libepoxy-dev
+flutter pub get
+flutter run -d linux
+flutter build linux --release
+```
+
+可执行文件和运行资源位于 `build/linux/<架构>/release/bundle/`。当前 Linux 使用内置模拟数据，SDK 尚无 Linux 原生桥接。
+
+Linux 实验版的观看历史和收藏保存在本机，WebDAV 云同步显示「敬请期待」。应用内更新将在提供 Linux 发布包后开放。
+
+在 VNC 等软件 OpenGL 会话中，显式设置 `LIBGL_ALWAYS_SOFTWARE=1` 会让启动器使用 Skia 渲染。Debian 12 + TigerVNC 已验证此配置下视频帧可以正常刷新。
+
+```bash
+LIBGL_ALWAYS_SOFTWARE=1 flutter run -d linux
+
+# 从构建出的 bundle 启动（以 x64 为例）
+cd build/linux/x64/release/bundle
+LIBGL_ALWAYS_SOFTWARE=1 ./apexduanju
 ```
 
 ## 版本号

@@ -17,6 +17,12 @@ class FakePlatformPlayer extends PlatformPlayer {
   final List<String> calls = <String>[];
   bool disposed = false;
 
+  void emitVideoSize(int width, int height) {
+    final params = VideoParams(dw: width, dh: height);
+    state = state.copyWith(videoParams: params);
+    videoParamsController.add(params);
+  }
+
   /// 推进播放位置（position 流）。
   void tickPosition(Duration position) {
     state = state.copyWith(position: position);

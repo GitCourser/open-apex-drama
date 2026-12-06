@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -59,6 +60,9 @@ enum SyncPhase { idle, syncing }
 ///   [WebDavSyncSettings.onChangeMinGap]（播放中每 5 秒就有进度写入，
 ///   不做限流会把 WebDAV 请求额度打满）。
 class WebDavSyncController extends AsyncNotifier<WebDavSyncState> {
+  static bool get isSupported => defaultTargetPlatform != TargetPlatform.linux;
+  static const String unavailableMessage = '敬请期待';
+
   WatchStore? _store;
   WebDavSyncSettings? _settings;
   StreamSubscription<void>? _storeSubscription;
@@ -78,6 +82,13 @@ class WebDavSyncController extends AsyncNotifier<WebDavSyncState> {
 
   @override
   Future<WebDavSyncState> build() async {
+    if (!isSupported) {
+      return const WebDavSyncState(
+        settings: WebDavSyncSettings(
+          config: WebDavConfig(serverUrl: '', username: '', password: ''),
+        ),
+      );
+    }
     final WatchStore store = await ref.watch(watchStoreProvider.future);
     final WebDavSyncSettings settings = await WebDavSyncSettings.load();
     _store = store;
@@ -138,6 +149,9 @@ class WebDavSyncController extends AsyncNotifier<WebDavSyncState> {
 
   /// 立即同步一次。返回可直接展示的结果文案。
   Future<String> syncNow({bool manual = true}) async {
+    if (!isSupported) {
+      return unavailableMessage;
+    }
     if (_running) {
       return '正在同步，请稍候…';
     }
@@ -194,6 +208,9 @@ class WebDavSyncController extends AsyncNotifier<WebDavSyncState> {
 
   /// 测试连接（不读写同步文件）；失败抛 [WebDavException]。
   Future<void> testConnection(WebDavConfig config) async {
+    if (!isSupported) {
+      throw const WebDavException(unavailableMessage);
+    }
     await WatchSyncService(config: config).testConnection();
   }
 

@@ -24,26 +24,79 @@ class _FocusRingOverlayState extends State<FocusRingOverlay> {
   /// 当前焦点矩形（全局坐标）。为空表示不显示。
   final ValueNotifier<Rect?> _rect = ValueNotifier<Rect?>(null);
 
+  /// 帧回调已排队标记：滚动通知一帧能来很多次，只算一次。
+  bool _syncScheduled = false;
+
   @override
   void initState() {
     super.initState();
     FocusManager.instance.addListener(_sync);
+    // 触屏与键鼠的切换同样要重算：触屏不画描边。
+    FocusManager.instance.addHighlightModeListener(_onHighlightModeChanged);
   }
 
   @override
   void dispose() {
     FocusManager.instance.removeListener(_sync);
+    FocusManager.instance.removeHighlightModeListener(_onHighlightModeChanged);
     _rect.dispose();
     super.dispose();
+  }
+
+  void _onHighlightModeChanged(FocusHighlightMode mode) => _sync();
+
+  /// 滚动时焦点节点没变，但它的位置变了：旧坐标会一直停在原位。
+  ///
+  /// 用滚动通知驱动、每帧最多算一次，而不是常驻每帧回调——后者会让
+  /// 整个 App 永远按 60fps 重建，耗电且没有必要。
+  bool _onScrollNotification(ScrollNotification notification) {
+    _scheduleSync();
+    return false;
+  }
+
+  void _scheduleSync() {
+    if (_syncScheduled) {
+      return;
+    }
+    _syncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _syncScheduled = false;
+      if (!mounted) {
+        return;
+      }
+      _sync();
+    });
+  }
+
+  /// 焦点控件是不是文本输入：它自己会画光标，不需要额外描边。
+  ///
+  /// 只看 `ctx.widget` 不够——输入框的焦点节点挂在 EditableText 内部的
+  /// Focus 上，所以还要往上看祖先。
+  bool _isTextInput(BuildContext ctx) {
+    if (ctx.widget is EditableText) {
+      return true;
+    }
+    bool inside = false;
+    ctx.visitAncestorElements((Element element) {
+      if (element.widget is EditableText) {
+        inside = true;
+        return false;
+      }
+      return true;
+    });
+    return inside;
   }
 
   void _sync() {
     final FocusNode? node = FocusManager.instance.primaryFocus;
     Rect? next;
 
-    // 输入框自己会画光标，不需要额外描边。
+    // 触屏交互只靠按压反馈，不画焦点描边（遥控器 / 键鼠才需要）。
+    final bool showRing =
+        FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+
     final BuildContext? ctx = node?.context;
-    if (ctx != null && ctx.widget is! EditableText) {
+    if (ctx != null && showRing && !_isTextInput(ctx)) {
       final RenderObject? ro = ctx.findRenderObject();
       if (ro is RenderBox && ro.attached && ro.hasSize && ro.size.isFinite) {
         final Offset topLeft = ro.localToGlobal(Offset.zero);
@@ -69,7 +122,10 @@ class _FocusRingOverlayState extends State<FocusRingOverlay> {
   Widget build(BuildContext context) {
     return Stack(
       children: <Widget>[
-        widget.child,
+        NotificationListener<ScrollNotification>(
+          onNotification: _onScrollNotification,
+          child: widget.child,
+        ),
         Positioned.fill(
           child: IgnorePointer(
             child: ValueListenableBuilder<Rect?>(
