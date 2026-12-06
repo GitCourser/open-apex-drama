@@ -47,6 +47,11 @@ flutter build linux --release
 
 Linux 实验版的观看历史和收藏保存在本机，WebDAV 云同步显示「敬请期待」。应用内更新将在提供 Linux 发布包后开放。
 
+封面是 HEIC 时 Linux 引擎解不了（`Invalid image data`），与 Windows 一样由随包的
+`linux/heic_so/`（libheif + libde265 + shim）在应用内解码兜底；构建命令与产物核对见
+`tool/build_heic_dlls.md`。三个 `.so` 由 `linux/CMakeLists.txt` 装进 `bundle/lib/`，Dart 侧按
+`Platform.resolvedExecutable` 的 `lib/` 兄弟目录加载。
+
 在 VNC 等软件 OpenGL 会话中，显式设置 `LIBGL_ALWAYS_SOFTWARE=1` 会让启动器使用 Skia 渲染。Debian 12 + TigerVNC 已验证此配置下视频帧可以正常刷新。
 
 ```bash
