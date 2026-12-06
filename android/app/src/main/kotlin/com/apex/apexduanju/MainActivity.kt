@@ -1,6 +1,10 @@
 package com.apex.apexduanju
 
+import android.app.UiModeManager
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -11,10 +15,12 @@ import io.flutter.plugin.common.MethodChannel
 /**
  * 仅用于应用内更新：查询「安装未知应用」授权状态并跳转授权页。
  * 实际安装仍交给系统安装器（open_filex 拉起）。
+ * 另有设备环境通道：区分安卓手机 / 平板与电视 / 盒子（电视遥控模式默认值）。
  */
 class MainActivity : FlutterActivity() {
     private companion object {
         const val CHANNEL = "apexduanju/install"
+        const val DEVICE_CHANNEL = "apexduanju/device"
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -27,7 +33,23 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, DEVICE_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "isTv" -> result.success(isTvEnvironment())
+                    else -> result.notImplemented()
+                }
+            }
     }
+
+    /**
+     * 电视类环境判定：Leanback 是 Android TV 认证设备的声明特性；杂牌盒子
+     * 没过认证时，UiModeManager 报的 TELEVISION 兜底。两者取 OR。
+     */
+    private fun isTvEnvironment(): Boolean =
+        packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+            (getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager)
+                ?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
 
     /** Android 8.0 以下无按应用授权，一律视为已授权。 */
     private fun canRequestPackageInstalls(): Boolean =
