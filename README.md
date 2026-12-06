@@ -298,9 +298,9 @@ PR 描述固定分三块，**可以附图片或 GIF 辅助说明**（界面改�
 
 <!-- contributors:start -->
 <a href="https://github.com/Sxuan-Coder"><img src="https://github.com/Sxuan-Coder.png?size=64" width="48" height="48" alt="Sxuan-Coder" title="Sxuan-Coder"></a>
+<a href="https://github.com/Baiqibushitouxiang"><img src="https://github.com/Baiqibushitouxiang.png?size=64" width="48" height="48" alt="Baiqibushitouxiang" title="Baiqibushitouxiang"></a>
 <a href="https://github.com/ELDment"><img src="https://github.com/ELDment.png?size=64" width="48" height="48" alt="ELDment" title="ELDment"></a>
 <a href="https://github.com/tinkerbellqwq"><img src="https://github.com/tinkerbellqwq.png?size=64" width="48" height="48" alt="tinkerbellqwq" title="tinkerbellqwq"></a>
-<a href="https://github.com/Baiqibushitouxiang"><img src="https://github.com/Baiqibushitouxiang.png?size=64" width="48" height="48" alt="Baiqibushitouxiang" title="Baiqibushitouxiang"></a>
 <!-- contributors:end -->
 
 ---
