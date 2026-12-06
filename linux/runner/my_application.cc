@@ -1,5 +1,8 @@
 #include "my_application.h"
 
+#include <limits.h>
+#include <unistd.h>
+
 #include <clocale>
 
 #include <flutter_linux/flutter_linux.h>
@@ -21,11 +24,49 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
 }
 
+// 加载随包分发的窗口图标：优先可执行文件同级的 data/apexduanju.png，
+// 开发态（flutter run 跑 intermediates 目录）退回当前目录的相对文件名。
+// 读不到就返回 nullptr，调用方静默跳过——图标缺失不该影响启动。
+static GdkPixbuf* load_app_icon() {
+  g_autofree gchar* icon_path = nullptr;
+  char exe_path[PATH_MAX];
+  ssize_t exe_len = readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1);
+  if (exe_len > 0) {
+    exe_path[exe_len] = '\0';
+    g_autofree gchar* exe_dir = g_path_get_dirname(exe_path);
+    icon_path = g_build_filename(exe_dir, "data", "apexduanju.png", nullptr);
+  }
+
+  g_autoptr(GError) error = nullptr;
+  if (icon_path != nullptr) {
+    GdkPixbuf* icon = gdk_pixbuf_new_from_file(icon_path, &error);
+    if (icon != nullptr) {
+      return icon;
+    }
+    g_clear_error(&error);
+  }
+  return gdk_pixbuf_new_from_file("apexduanju.png", &error);
+}
+
+// Linux 下 GTK 不会自动设置应用图标（窗口 / 任务栏 / 应用菜单都是通用图标），
+// 所以在窗口显示前显式设置默认图标与窗口图标。
+static void apply_app_icon(GtkWindow* window) {
+  GdkPixbuf* icon = load_app_icon();
+  if (icon == nullptr) {
+    return;
+  }
+  gtk_window_set_default_icon(icon);
+  gtk_window_set_icon(window, icon);
+  g_object_unref(icon);
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
+
+  apply_app_icon(window);
 
   // Use a header bar when running in GNOME as this is the common style used
   // by applications and is the setup most users will be using (e.g. Ubuntu
