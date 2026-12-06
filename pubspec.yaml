@@ -51,6 +51,17 @@ dev_dependencies:
 
   flutter_lints: ^6.0.0
 
+# 实验性：Linux 内嵌渲染修复（media-kit/media-kit#1466，修复 #1404）。
+# 原版 media_kit_video 2.0.1 在 Flutter 3.38+ 的 Linux 平台线程上取不到 EGL 上下文，
+# 直接 `Bail out`；该分支改为从 GDK 取 EGL display，并在取上下文前让开 GTK 的 GLX 上下文。
+# ref 锁定 PR 头部 commit；验证通过前不要合入 master。
+dependency_overrides:
+  media_kit_video:
+    git:
+      url: https://github.com/freeKC/media-kit.git
+      ref: "5c533691f0f1d75747b5cdad2456cc09de91ec9b"
+      path: media_kit_video
+
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
 
