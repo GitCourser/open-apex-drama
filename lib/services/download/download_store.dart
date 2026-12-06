@@ -12,8 +12,8 @@ class DownloadStore {
 
   final List<String> _roots;
 
-  /// 扫描全部已知根目录，按 dramaId 汇总（同 dramaId 出现在多个根目录时，
-  /// 目录名相同的集以先扫到的为准，不重复计数）。
+  /// 扫描全部已知根目录，按 dramaId 汇总；同一 dramaId 出现在多个根目录时
+  /// 合并分集（自定义目录与默认目录切换前后各下载一部分的场景）。
   Future<DownloadSnapshot> scan() async {
     final Map<String, DownloadedDrama> dramas = <String, DownloadedDrama>{};
     for (final String root in _roots) {
@@ -26,8 +26,14 @@ class DownloadStore {
           continue;
         }
         final DownloadedDrama? drama = await _scanDrama(root, entry.path);
-        if (drama != null) {
-          dramas.putIfAbsent(drama.id, () => drama);
+        if (drama == null) {
+          continue;
+        }
+        final DownloadedDrama? existing = dramas[drama.id];
+        if (existing == null) {
+          dramas[drama.id] = drama;
+        } else {
+          dramas[drama.id] = existing.mergeEpisodes(drama);
         }
       }
     }
@@ -41,6 +47,11 @@ class DownloadStore {
     final File metaFile = File(
       '$dirPath${Platform.pathSeparator}meta.json',
     );
+    // 只认我们自己写的剧目录（必须带 meta.json）：防止把用户目录里
+    // 恰好有 mp4 的无关文件夹当成剧集展示甚至删除。
+    if (!await metaFile.exists()) {
+      return null;
+    }
     String title = id;
     List<int> seed = const <int>[];
     Map<String, int> numbers = const <String, int>{};
@@ -118,6 +129,7 @@ class DownloadStore {
       '${Platform.pathSeparator}$episodeId.mp4';
 
   /// 写 `meta.json`（剧名 + 封面色 seed + 分集号），下载新集时累积分集记录。
+  /// 同剧并发下载时经 [_metaLocks] 串行化读改写。
   static Future<void> writeMeta(
     String root,
     String dramaId, {
@@ -125,11 +137,32 @@ class DownloadStore {
     required List<int> coverSeed,
     required String episodeId,
     required int episodeNumber,
-  }) async {
+  }) {
     final File meta = File(
       '$root${Platform.pathSeparator}$dramaId'
       '${Platform.pathSeparator}meta.json',
     );
+    final Future<void> pending =
+        _metaLocks[meta.path] ?? Future<void>.value();
+    final Future<void> next = pending.then(
+      (_) => _writeMetaLocked(meta, title, coverSeed, episodeId, episodeNumber),
+    );
+    _metaLocks[meta.path] = next.whenComplete(() {
+      // 任务链结束后清锁，避免长期驻留。
+      if (identical(_metaLocks[meta.path], next)) {
+        _metaLocks.remove(meta.path);
+      }
+    });
+    return next;
+  }
+
+  static Future<void> _writeMetaLocked(
+    File meta,
+    String title,
+    List<int> coverSeed,
+    String episodeId,
+    int episodeNumber,
+  ) async {
     await meta.parent.create(recursive: true);
     Map<String, dynamic> data = <String, dynamic>{};
     if (await meta.exists()) {
@@ -157,7 +190,9 @@ class DownloadStore {
     await meta.writeAsString(jsonEncode(data));
   }
 
-  /// 删除一集的成品文件；删除后剧目录没有其他集时连目录一起清掉。
+  /// 删除一集的成品文件；删除后剧目录没有其他集（含下载中的 `.part`）
+  /// 时连目录一起清掉。目录里还有 `.part` 说明同剧有集正在下载，保留目录
+  /// 避免打断进行中的写盘。
   static Future<void> deleteEpisode(
     String root,
     String dramaId,
@@ -172,7 +207,8 @@ class DownloadStore {
     bool hasOthers = false;
     if (await dramaDir.exists()) {
       await for (final FileSystemEntity entry in dramaDir.list()) {
-        if (entry is File && entry.path.endsWith('.mp4')) {
+        if (entry is File &&
+            (entry.path.endsWith('.mp4') || entry.path.endsWith('.part'))) {
           hasOthers = true;
           break;
         }
@@ -182,6 +218,11 @@ class DownloadStore {
       }
     }
   }
+
+  /// 同一剧目录的 meta.json 写锁：并发下载同剧多集时串行化读改写，
+  /// 避免后写覆盖前写丢分集记录。
+  static final Map<String, Future<void>> _metaLocks =
+      <String, Future<void>>{};
 }
 
 @immutable
@@ -216,6 +257,22 @@ class DownloadedDrama {
   final Map<String, DownloadedEpisode> episodes;
 
   bool hasEpisode(String episodeId) => episodes.containsKey(episodeId);
+
+  /// 合并另一根目录扫到的同 id 剧：分集取并集（同 id 以先扫描到的为准），
+  /// 剧名 / 封面沿用现有值（同一部剧，两个根目录的 meta 内容一致）。
+  DownloadedDrama mergeEpisodes(DownloadedDrama other) {
+    final Map<String, DownloadedEpisode> merged =
+        Map<String, DownloadedEpisode>.of(episodes);
+    for (final MapEntry<String, DownloadedEpisode> entry in other.episodes.entries) {
+      merged.putIfAbsent(entry.key, () => entry.value);
+    }
+    return DownloadedDrama(
+      id: id,
+      title: title,
+      coverSeed: coverSeed,
+      episodes: merged,
+    );
+  }
 }
 
 @immutable

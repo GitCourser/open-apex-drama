@@ -712,6 +712,9 @@ class _EpisodeSectionState extends State<_EpisodeSection> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.selectedSeasonIndex != widget.selectedSeasonIndex) {
       _expanded = false; // 换季回到折叠态，避免一进来就铺满几百个按钮
+      // 换季同时清掉批量勾选：集号按季重新从 1 开始，保留会勾到新季的同号集。
+      _downloadSelectMode = false;
+      _downloadSelected.clear();
     }
   }
 

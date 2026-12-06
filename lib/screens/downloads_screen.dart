@@ -137,14 +137,25 @@ class _DramaCardState extends ConsumerState<_DramaCard> {
       return;
     }
     setState(() => _deleting = true);
+    String? error;
     try {
       for (final String root in await DownloadPaths.knownRoots()) {
         await DownloadStore.deleteEpisode(root, drama.id, episodeId);
       }
-    } finally {
+    } catch (e) {
+      // Windows 上文件被占用（正被播放/杀毒扫描）会抛：提示而不是静默。
+      error = '$e';
+    }
+    if (mounted) {
+      setState(() => _deleting = false);
+    }
+    if (error != null) {
       if (mounted) {
-        setState(() => _deleting = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('删除失败：$error')),
+        );
       }
+      return;
     }
     ref.invalidate(downloadStoreProvider);
   }
@@ -253,11 +264,16 @@ class _DramaCardState extends ConsumerState<_DramaCard> {
     for (final DownloadedEpisode episode in drama.episodes.values) {
       bytes += episode.sizeBytes;
     }
-    if (bytes < 1 << 20) {
-      return '${(bytes / (1 << 10)).toStringAsFixed(0)} KB';
-    }
-    return '${(bytes / (1 << 20)).toStringAsFixed(1)} MB';
+    return formatDownloadSize(bytes);
   }
+}
+
+/// 字节数的可读文案（KB / MB），下载页两处共用。
+String formatDownloadSize(int bytes) {
+  if (bytes < 1 << 20) {
+    return '${(bytes / (1 << 10)).toStringAsFixed(0)} KB';
+  }
+  return '${(bytes / (1 << 20)).toStringAsFixed(1)} MB';
 }
 
 class _EpisodeRow extends StatelessWidget {
@@ -287,7 +303,7 @@ class _EpisodeRow extends StatelessWidget {
             ),
           ),
           Text(
-            _size(episode.sizeBytes),
+            formatDownloadSize(episode.sizeBytes),
             style: TextStyle(fontSize: 11.5, color: colors.textSecondary),
           ),
           IconButton(
@@ -297,7 +313,7 @@ class _EpisodeRow extends StatelessWidget {
           ),
           IconButton(
             tooltip: '删除',
-            icon: SizeDependentIcon(
+            icon: _DeleteActionIcon(
               deleting: deleting,
               colors: colors,
             ),
@@ -308,17 +324,11 @@ class _EpisodeRow extends StatelessWidget {
     );
   }
 
-  static String _size(int bytes) {
-    if (bytes < 1 << 20) {
-      return '${(bytes / (1 << 10)).toStringAsFixed(0)} KB';
-    }
-    return '${(bytes / (1 << 20)).toStringAsFixed(1)} MB';
-  }
 }
 
 /// 删除按钮的小图标：进行中转圈，否则画删除 outline。
-class SizeDependentIcon extends StatelessWidget {
-  const SizeDependentIcon({super.key, required this.deleting, required this.colors});
+class _DeleteActionIcon extends StatelessWidget {
+  const _DeleteActionIcon({required this.deleting, required this.colors});
 
   final bool deleting;
   final AppColors colors;
@@ -329,7 +339,7 @@ class SizeDependentIcon extends StatelessWidget {
       return SizedBox(
         width: 22,
         height: 22,
-        child: CircularProgressIndicator(strokeWidth: 2),
+        child: const CircularProgressIndicator(strokeWidth: 2),
       );
     }
     return Icon(
@@ -455,7 +465,7 @@ class _QueueCard extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 12,
                       color: item.status == DownloadQueueStatus.failed
-                          ? const Color(0xFFE08E8E)
+                          ? colors.textTertiary
                           : colors.textSecondary,
                     ),
                   ),

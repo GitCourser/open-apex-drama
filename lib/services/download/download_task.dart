@@ -60,22 +60,22 @@ class DownloadTask {
 
   final HttpClient Function()? _clientFactory;
 
-  HttpClient? _client;
   bool _cancelled = false;
+  bool _ran = false;
 
   /// 取消任务：下一次网络往返或写盘前会抛 [DownloadCancelled]。
   void cancel() => _cancelled = true;
 
   /// 执行下载；[onProgress] 每 块 回调一次。成功返回成品文件。
   Future<File> run({void Function(DownloadProgress)? onProgress}) async {
-    if (_client != null) {
+    if (_ran) {
       throw StateError('同一个任务只能运行一次');
     }
+    _ran = true;
     final HttpClient client = (_clientFactory ?? HttpClient.new)()
       ..connectionTimeout = const Duration(seconds: 10)
       ..idleTimeout = const Duration(seconds: 5)
       ..autoUncompress = false;
-    _client = client;
     try {
       final List<Uri> candidates = <Uri>[
         media.upstream,
@@ -107,7 +107,6 @@ class DownloadTask {
       rethrow;
     } finally {
       client.close(force: true);
-      _client = null;
     }
   }
 
@@ -152,17 +151,25 @@ class DownloadTask {
     try {
       int received = 0;
       int total = 0;
-      // 边下边写流式响应；主地址断流时不重试已写部分（半成品会留下，
-      // 由调用方清理），直接上抛让用户重下。
-      await for (final List<int> chunk in _openStream(client, candidates, (int t) {
-        total = t;
-      })) {
-        _checkCancelled();
-        out.add(chunk);
-        received += chunk.length;
-        onProgress?.call(DownloadProgress(bytes: received, total: total));
+      try {
+        // 边下边写流式响应；主地址断流时不重试已写部分（半成品会留下，
+        // 由调用方清理），直接上抛让用户重下。
+        await for (final List<int> chunk
+            in _openStream(client, candidates, (int t) {
+          total = t;
+        })) {
+          _checkCancelled();
+          out.add(chunk);
+          received += chunk.length;
+          onProgress?.call(DownloadProgress(bytes: received, total: total));
+        }
+        await out.flush();
+      } on DownloadCancelled {
+        rethrow;
+      } catch (error) {
+        // 与加密路径的错误文案保持一致，不把 HttpException 原文甩给用户。
+        throw DownloadUnsupported('无法连接视频服务器：$error');
       }
-      await out.flush();
     } finally {
       await out.close();
     }

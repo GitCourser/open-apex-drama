@@ -1269,22 +1269,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           _localBundleIfDownloaded(_seriesId, episode.id);
       final PlaybackBundle bundle = localBundle ??
           (cached ?? await repo.resolveForPlayback(episode.id));
-      final PlaybackBundle effective =
-          localBundle ??
-          bundle;
       if (superseded()) {
         return; // 页面已退出或已被更新的启动取代：不再 open，避免覆盖现场。
       }
-      _bundle = effective;
-      final StreamInfo chosen = _pickStream(effective, stream);
+      _bundle = bundle;
+      final StreamInfo chosen = _pickStream(bundle, stream);
       if (chosen.url.isEmpty) {
         throw StateError('没有可用播放地址');
       }
       // issue #8：全部清晰度都是 bytevc2 时 mpv 无法解码（画面黑屏但
       // 弹幕正常）。重解析与换设备的重试已收进仓库的 resolveForPlayback，
       // 这里只负责在仍然失败时给出明确原因，而不是黑屏。
-      if (!effective.streams.first.url.startsWith('file:') &&
-          effective.allUndecodable) {
+      if (!bundle.streams.first.url.startsWith('file:') &&
+          bundle.allUndecodable) {
         if (mounted) {
           _probe?.note('player_open_failure', <String, Object>{
             'failure': PlayerOpenFailure.unsupported,
@@ -1333,14 +1330,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
       // 加密流：内容密钥交给 ffmpeg 解复用层（解密后编码器收到明文）。
       // 每次重建 / 切流后都必须重设，否则黑屏或无声。
-      if (effective.hasKey) {
+      if (bundle.hasKey) {
         await (player.platform as dynamic).setProperty(
           'demuxer-lavf-o',
-          'decryption_key=${effective.contentKeyHex}',
+          'decryption_key=${bundle.contentKeyHex}',
         );
       }
       // 本地文件不走 CDN，UA 无所谓；线上流必须带官方 UA（见下）。
-      if (!effective.streams.first.url.startsWith('file:')) {
+      if (!bundle.streams.first.url.startsWith('file:')) {
         await (player.platform as dynamic).setProperty(
           'user-agent',
           kCdnUserAgent,
@@ -2121,7 +2118,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       qualityLabel: _currentStream?.definition ?? '',
       onQuality: _showQualitySheet,
       onDanmakuSettings: () => showDanmakuSettings(context),
-      downloadLabel: label,
+      downloadLabel: label.isEmpty ? '下载本集' : label,
       downloadDone: done,
       onDownload: done ? null : () => _downloadCurrentEpisode(),
     );
@@ -2137,7 +2134,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   /// 当前集的下载状态文案；已下载或已在队列中返回 (label, true)。
   (String, bool) _downloadStateOf(String episodeId) {
     if (episodeId.isEmpty) {
-      return ('本集还没准备好', true);
+      // 本集还没解析出来（切集瞬间）：按可下载展示，点击会被
+      // _downloadCurrentEpisode 拦下；不能标成「已下载」误导用户。
+      return ('', false);
     }
     final DownloadSnapshot? snapshot =
         ref.read(downloadStoreProvider).value;
@@ -3587,7 +3586,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                           : null,
                                       casting: _cast?.isCasting ?? false,
                                       // 移动端顶栏不放下载（收进播放设置弹层）。
-                                      onDownload: compactControls
+                                      onDownload:
+                                          (compactControls ||
+                                              _currentEpisodeId.isEmpty)
                                           ? null
                                           : () => _downloadCurrentEpisode(),
                                       downloadDone: _downloadDoneNow,

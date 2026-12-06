@@ -32,17 +32,27 @@ class DownloadPaths {
     if (def != null) {
       roots.add(def);
     }
-    final String custom = customDownloadDirNotifier.value;
-    if (custom.isNotEmpty && !roots.contains(custom)) {
+    final String? custom = _customRootSync();
+    if (custom != null && !roots.contains(custom)) {
       roots.add(custom);
     }
     return roots;
   }
 
+  /// 自定义目录固定拼到 `<custom>/ApexDrama/downloads`：用户选的可能是
+  /// 「视频」这类父目录，直接当根目录会把无关文件夹当成剧集展示甚至删除。
+  static String? _customRootSync() {
+    final String custom = customDownloadDirNotifier.value;
+    if (custom.isEmpty) {
+      return null;
+    }
+    return _join(<String>[custom, 'ApexDrama', 'downloads']);
+  }
+
   /// 最终生效的下载根目录（已创建；失败回退时也保证存在）。
   static Future<String> resolveRoot() async {
-    final String custom = customDownloadDirNotifier.value;
-    if (custom.isNotEmpty) {
+    final String? custom = _customRootSync();
+    if (custom != null) {
       final Directory dir = Directory(custom);
       try {
         await dir.create(recursive: true);
@@ -63,8 +73,8 @@ class DownloadPaths {
         roots.add(def);
       }
     } catch (_) {}
-    final String custom = customDownloadDirNotifier.value;
-    if (custom.isNotEmpty && await Directory(custom).exists()) {
+    final String? custom = _customRootSync();
+    if (custom != null && await Directory(custom).exists()) {
       if (!roots.contains(custom)) {
         roots.add(custom);
       }

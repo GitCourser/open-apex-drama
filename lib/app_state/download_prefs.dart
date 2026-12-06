@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -30,38 +28,5 @@ Future<void> saveCustomDownloadDir(String dir) async {
     await prefs.setString(_kCustomDirKey, dir);
   } catch (_) {
     // 落盘失败不影响本次会话状态。
-  }
-}
-
-/// 下载偏好快照（供 UI 读取，避免直接触碰 notifier）。
-@immutable
-class DownloadPrefs {
-  const DownloadPrefs({required this.customDir});
-
-  final String customDir;
-
-  static const DownloadPrefs defaults = DownloadPrefs(customDir: '');
-
-  DownloadPrefs copyWith({String? customDir}) =>
-      DownloadPrefs(customDir: customDir ?? this.customDir);
-
-  Map<String, dynamic> toJson() => <String, dynamic>{'customDir': customDir};
-
-  static DownloadPrefs fromJson(Map<String, dynamic> json) => DownloadPrefs(
-        customDir: json['customDir'] is String
-            ? json['customDir'] as String
-            : '',
-      );
-
-  String encode() => jsonEncode(toJson());
-
-  static DownloadPrefs decode(String raw) {
-    try {
-      final Object? decoded = jsonDecode(raw);
-      if (decoded is Map<String, dynamic>) {
-        return DownloadPrefs.fromJson(decoded);
-      }
-    } catch (_) {}
-    return defaults;
   }
 }
