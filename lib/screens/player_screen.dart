@@ -3778,7 +3778,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                       downloadTooltip: _downloadLabelNow.isEmpty
                                           ? '下载本集'
                                           : _downloadLabelNow,
-                                    ),
                                     )),
                                   ),
                                   // 播放锁与 Windows 缓存开关放在顶栏下方。
