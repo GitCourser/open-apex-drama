@@ -144,6 +144,32 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen>
   /// 回包时再 `play()` 一样会在后台出声。
   bool _appResumed = true;
 
+  /// 离开前台的那一刻，信息流是否「本意就在出声」。
+  ///
+  /// 只恢复被系统暂停的那一路：用户手动暂停、定时关闭、以及本来就没在播
+  /// 的状态，回前台时都不能自己响起来。开流在途（还没就绪）按「本意要播」
+  /// 算——它会在就绪后走 [_playCurrent] 的可见性复查。
+  bool _resumeOnForeground = false;
+
+  bool get _feedWantsAudio {
+    if (_sleepTimerStopped || !_autoplayAllowed) {
+      return false;
+    }
+    final _FeedMedia? media = _current;
+    if (media == null) {
+      return _loading;
+    }
+    return !media.ready || media.player.state.playing;
+  }
+
+  /// 定时关闭退出播放页后，信息流保持安静，直到用户明确要播放。
+  ///
+  /// 退页当下 `_playerOpen` 还是 true，[didPopNext] 不会自己恢复；但播放页
+  /// 返回后 AppShell 只要重建（例如焦点输入模式切换），[build] 里的
+  /// [_scheduleEnsureCurrent] 就会看到 `_current == null` 而重新开流。
+  /// 用户点画面 / 翻页 / 换一批 / 重新进入本 Tab 时解除。
+  bool _sleepTimerStopped = false;
+
   /// 信息流此刻是否允许出声：Tab 在前台、应用在前台，且没有全屏播放页盖着。
   bool get _canPlay =>
       _appResumed && widget.active && !_playerOpen && !_covered;
@@ -333,16 +359,52 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // 只有真正回到前台才允许出声：inactive（来电 / 系统弹窗 / 通知栏）与
     // paused / hidden 都算离开前台，开流回包时不能再自己 play。
-    _appResumed = state == AppLifecycleState.resumed;
-    if (!_appResumed) {
+    if (state != AppLifecycleState.resumed) {
+      // inactive → paused 会连着来两次：只在第一次离开前台时记录本意，
+      // 第二次已经是暂停后的状态，再记就变成「用户本来就没在播」。
+      if (_appResumed) {
+        _resumeOnForeground = _feedWantsAudio;
+      }
+      _appResumed = false;
       unawaited(_current?.player.pause());
+      return;
     }
+    final bool wasResumed = _appResumed;
+    final bool shouldResume = _resumeOnForeground;
+    _appResumed = true;
+    _resumeOnForeground = false;
+    if (!wasResumed && shouldResume) {
+      _resumeAfterForeground();
+    }
+  }
+
+  /// 回到前台后恢复预览（只在离开前本就在出声时调用）。
+  ///
+  /// 已就绪的那一路只是被暂停了（[didChangeAppLifecycleState] 不动 `_current`），
+  /// 但 [_scheduleEnsureCurrent] 看到「还是同一部」会直接返回，不会重新起播，
+  /// 于是画面停在暂停状态。解析 / 开流中的那一路则交给开流完成后的
+  /// [_playCurrent]（它用 [_ownsAudio] 复查可见性），这里只能走统一调度，
+  /// 直接调 [_ensureCurrent] 会绕过 `_loading` 判重、开出第二路。
+  void _resumeAfterForeground() {
+    if (!_canPlay || _sleepTimerStopped) {
+      return;
+    }
+    final Drama? drama = _currentDrama();
+    if (drama == null) {
+      return;
+    }
+    final _FeedMedia? current = _current;
+    if (current != null && current.ready && current.dramaId == drama.id) {
+      unawaited(_ensureCurrent(drama));
+      return;
+    }
+    _scheduleEnsureCurrent();
   }
 
   @override
   void didPopNext() {
     _covered = false;
-    if (_canPlay && _feed.isNotEmpty) {
+    if (_canPlay && !_sleepTimerStopped && _feed.isNotEmpty) {
       unawaited(_ensureCurrent(_feed[_index.clamp(0, _feed.length - 1)]));
     }
   }
@@ -374,6 +436,8 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen>
   void didUpdateWidget(covariant WatchFeedScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.active && !oldWidget.active) {
+      // 重新进入本 Tab 是明确的用户意图，定时关闭留下的静默到此为止。
+      _sleepTimerStopped = false;
       final Drama? drama = _currentDrama();
       if (drama != null) {
         _failed.remove(drama.id);
@@ -429,6 +493,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen>
   void _scheduleEnsureCurrent() {
     if (!_canPlay ||
         !_autoplayAllowed ||
+        _sleepTimerStopped ||
         _feed.isEmpty ||
         _loading ||
         _scheduledCurrent) {
@@ -441,7 +506,7 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen>
     _scheduledCurrent = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _scheduledCurrent = false;
-      if (!mounted || !_canPlay) {
+      if (!mounted || !_canPlay || _sleepTimerStopped) {
         return;
       }
       unawaited(_ensureCurrent(drama));
@@ -772,6 +837,8 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen>
   }
 
   void _onPageChanged(int index) {
+    // 用户翻到下一部：定时关闭留下的静默到此为止。
+    _sleepTimerStopped = false;
     setState(() => _index = index);
     // 先作废正在异步打开的那一路：它回来时已经不属于当前页了。
     // 只标记 + 掐声音，释放交给它自己的 owner，避免重复 dispose。
@@ -836,6 +903,8 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen>
 
   void _togglePlay(Drama drama) {
     if (!_canPlay || _currentDrama()?.id != drama.id) return;
+    // 用户主动点画面：定时关闭留下的静默到此为止。
+    _sleepTimerStopped = false;
     final _FeedMedia? media = _current;
     if (media?.ready != true) {
       if (!_loading && _autoplayAllowed) {
@@ -870,6 +939,8 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen>
     // 播放页盖住本页期间信息流一律不出声：预览可能还在解析 / 开流，
     // 只在点按当下 pause 一次挡不住随后完成的自动播放。
     _playerOpen = true;
+    // 用户主动进播放页：定时关闭留下的静默到此为止。
+    _sleepTimerStopped = false;
     await _pause(_current);
     if (!mounted || !widget.active) {
       _playerOpen = false;
@@ -882,8 +953,14 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen>
       environment: widget.environment,
     );
     _playerOpen = false;
-    // 定时关闭退出的不恢复信息流：否则「已停止播放」的提示下面还在出声。
-    if (closedBySleepTimer || !mounted || !widget.active) {
+    if (closedBySleepTimer) {
+      // 定时关闭退出的不恢复信息流：否则「已停止播放」的提示下面还在出声。
+      // 返回后 AppShell 的任何重建（焦点模式切换等）也不能把它重新拉起来，
+      // 直到用户主动播放。
+      _sleepTimerStopped = true;
+      return;
+    }
+    if (!mounted || !widget.active) {
       return;
     }
     // 复用正常的恢复路径：已就绪就直接出声并补预加载；预览是在播放页
@@ -924,6 +1001,8 @@ class _WatchFeedScreenState extends ConsumerState<WatchFeedScreen>
   }
 
   void _shuffle() {
+    // 用户主动换一批：定时关闭留下的静默到此为止。
+    _sleepTimerStopped = false;
     _loadToken++;
     _loading = false;
     final _FeedMedia? oldCurrent = _current;

@@ -30,8 +30,9 @@ void main() {
   Future<void> pumpPlayer(WidgetTester tester, {
     FakePlatformPlayer? backend,
     bool waitReady = true,
+    Size size = const Size(1280, 720),
   }) async {
-    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
@@ -113,6 +114,65 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.keyM);
     await tester.pump();
     expect(player.state.volume, 0, reason: 'M 应静音');
+  });
+
+  testWidgets('手机 compact 布局没有播放键：控制层重显后 Space 仍能恢复', (
+    WidgetTester tester,
+  ) async {
+    await pumpPlayer(tester, size: const Size(390, 844));
+    final FakePlatformPlayer player = created.single;
+    expect(player.state.playing, isTrue, reason: '预览已起播');
+    // 移动端播放中 2 秒自动收起控制层：等它真的收起，再测 Space。
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(controlsOpacity(tester), 0, reason: '播放中控制层已自动收起');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    expect(player.state.playing, isFalse, reason: 'Space 应暂停');
+    expect(controlsOpacity(tester), 1, reason: '暂停后控制层重显');
+    // compact 布局底部没有播放/暂停按钮，焦点无处可落（手机接外接键盘）。
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      isNot('player.playPause'),
+      reason: 'compact 布局不应有播放按钮焦点',
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    expect(player.state.playing, isTrue, reason: '控制层可见时 Space 也必须能恢复播放');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('电视宽屏：控制层可见时 OK 交给焦点播放键，只切换一次', (
+    WidgetTester tester,
+  ) async {
+    await pumpPlayer(tester);
+    final FakePlatformPlayer player = created.single;
+    expect(player.state.playing, isTrue);
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'player.playPause',
+      reason: '控制层出现时焦点落在播放键上',
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pump();
+    expect(player.state.playing, isFalse, reason: 'OK 暂停一次');
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'player.playPause',
+      reason: '控制层可见时焦点仍在播放键',
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pump();
+    expect(
+      player.state.playing,
+      isTrue,
+      reason: 'OK 恢复一次：不能硬件层与焦点按钮各切一次',
+    );
+    expect(tester.takeException(), isNull);
   });
 }
 

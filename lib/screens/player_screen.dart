@@ -427,9 +427,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     if (event is! KeyDownEvent) {
       return false;
     }
-    if (event.logicalKey != LogicalKeyboardKey.space &&
-        event.logicalKey != LogicalKeyboardKey.select &&
-        event.logicalKey != LogicalKeyboardKey.enter) {
+    final bool isSpace = event.logicalKey == LogicalKeyboardKey.space;
+    final bool isConfirm =
+        event.logicalKey == LogicalKeyboardKey.select ||
+        event.logicalKey == LogicalKeyboardKey.enter;
+    if (!isSpace && !isConfirm) {
       return false;
     }
     final ModalRoute<Object?>? route = _route;
@@ -438,7 +440,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
     // 控制栏可见时「确定」交给焦点上的控件（默认落在播放/暂停按钮上），
     // 这里不抢，否则又会和按钮的点击各切一次状态。
-    if (_controlsVisible && !_controlsLocked) {
+    //
+    // 空格例外：它是键盘快捷键，必须始终由这里消费。手机 compact 布局
+    // 底部没有播放/暂停按钮，交给焦点链就再也回不来——暂停后控制层重显，
+    // 焦点无处可落，第二次按空格毫无反应（外接键盘上表现为按一下就播不了）。
+    if (!isSpace && _controlsVisible && !_controlsLocked) {
       return false;
     }
     // 必须在这里消费掉（返回 true）：HardwareKeyboard 的处理器跑在焦点链之前，
