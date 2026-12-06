@@ -410,6 +410,26 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   /// 指针是否停在解锁角标上：停住时不再计时隐藏，否则刚要点的按钮会自己消失。
   bool _unlockHovered = false;
+  bool _overControls = false;
+  bool _playerRouteCurrent = true;
+
+  bool get _desktopFullscreen =>
+      _isWindowFullscreenPlatform && _isFullscreen && !_miniPlayer;
+
+  Widget _controlHover(Widget child) {
+    if (!_desktopFullscreen) return child;
+    return MouseRegion(
+      onEnter: (_) {
+        _overControls = true;
+        _controlsHideTimer?.cancel();
+      },
+      onExit: (_) {
+        _overControls = false;
+        _scheduleControlsHide();
+      },
+      child: child,
+    );
+  }
 
   void _showWindowsUnlock() {
     if (!_unlockVisible) setState(() => _unlockVisible = true);
@@ -505,6 +525,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   /// 暂停时常显（见 [_onPlayingChanged]），拖进度中不隐藏（见定时器回调）。
   void _scheduleControlsHide() {
     _controlsHideTimer?.cancel();
+    if (_desktopFullscreen && (_overControls || !_playerRouteCurrent)) return;
     final bool mobile = _isMobilePlatform;
     final Duration delay = mobile
         ? _mobileControlsAutoHideDelay
@@ -635,6 +656,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       _controlsLocked = !_controlsLocked;
       // 角标可能在建/销毁时被指针「压着」，重置悬停态避免状态卡住。
       _unlockHovered = false;
+      _overControls = false;
       if (_controlsLocked) {
         _controlsVisible = false;
         _controlsHideTimer?.cancel();
@@ -791,6 +813,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _route = ModalRoute.of(context);
+    final current = _route?.isCurrent ?? true;
+    if (_playerRouteCurrent != current) {
+      _playerRouteCurrent = current;
+      if (_desktopFullscreen) {
+        _controlsVisible = true;
+        _scheduleControlsHide();
+      }
+    }
   }
 
   @override
@@ -2007,6 +2037,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   Future<void> _toggleFullscreen() async {
     if (_miniPlayer || _windowBusy) return;
     final bool fullscreen = !_isFullscreen;
+    _overControls = false;
     setState(() => _isFullscreen = fullscreen);
     if (_isWindowFullscreenPlatform) {
       _windowBusy = true;
@@ -3170,7 +3201,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     // 竖屏胶囊容器：半透明深底 + 细描边，让按钮组在画面上是一个
     // 悬浮工具条而不是散落的大字按钮；横屏（compact=false）保持原样。
     if (!compact) {
-      return rail;
+      return _controlHover(rail);
     }
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -3273,6 +3304,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         !windowsLocked &&
         !_autoAdvanceTransition &&
         (_controlsVisible || (_miniPlayer && (_loading || _error != null)));
+    final bool hideCursor = _desktopFullscreen &&
+        _playerRouteCurrent &&
+        _playing &&
+        !_loading &&
+        _error == null &&
+        !showControls &&
+        !(windowsLocked && _unlockVisible);
 
     return CallbackShortcuts(
       bindings: _shortcutBindings,
@@ -3300,7 +3338,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             //   → 长press 胜出，先滑动 → drag 胜出，与上/下滑切集天然互斥）。
             body: MouseRegion(
               onHover: _onMouseHover,
-              cursor: Platform.isWindows
+              cursor: hideCursor
+                  ? SystemMouseCursors.none
+                  : _isWindowsPlatform
                   ? SystemMouseCursors.basic
                   : MouseCursor.defer,
               child: GestureDetector(
@@ -3572,7 +3612,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                 children: <Widget>[
                                   Align(
                                     alignment: Alignment.topCenter,
-                                    child: _PlayerTopBar(
+                                    child: _controlHover(_PlayerTopBar(
                                       drama: drama,
                                       episodeNumber: _episode,
                                       qualityLabel:
@@ -3588,7 +3628,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                           ? _openCast
                                           : null,
                                       casting: _cast?.isCasting ?? false,
-                                    ),
+                                    )),
                                   ),
                                   // 播放锁与 Windows 缓存开关放在顶栏下方。
                                   if (_lockAvailable)
@@ -3599,7 +3639,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                           left: 8,
                                           top: 52,
                                         ),
-                                        child: Row(
+                                        child: _controlHover(Row(
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
                                             _GlassSquareButton(
@@ -3619,12 +3659,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                                 onPressed: _toggleWindowsPreload,
                                               ),
                                           ],
-                                        ),
+                                        )),
                                       ),
                                     ),
                                   Align(
                                     alignment: Alignment.bottomCenter,
-                                    child: Column(
+                                    child: _controlHover(Column(
                                       mainAxisSize: MainAxisSize.min,
                                       children: <Widget>[
                                         if (_player != null)
@@ -3741,7 +3781,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                           ),
                                         ],
                                       ],
-                                    ),
+                                    )),
                                   ),
                                 ],
                               ),

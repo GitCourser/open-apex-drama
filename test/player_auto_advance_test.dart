@@ -9,6 +9,8 @@ import 'package:apexduanju/providers/data_providers.dart';
 import 'package:apexduanju/screens/player_screen.dart';
 import 'package:apexduanju/theme/app_theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -108,6 +110,65 @@ void main() {
     expect(player.calls.where((call) => call.startsWith('open:')), hasLength(2));
     await settle(tester);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('桌面全屏鼠标随控制层隐藏和唤醒', (tester) async {
+    const channel = MethodChannel('window_manager');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (_) async => true);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await pumpPlayer(tester);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(600, 320));
+    addTearDown(mouse.removePointer);
+    final device = TestPointer(1, PointerDeviceKind.mouse).device;
+    MouseCursor? cursor() => tester.binding.mouseTracker.debugDeviceActiveCursor(device);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await created.single.play();
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 4));
+    expect(controlsOpacity(tester), 0);
+    expect(cursor(), SystemMouseCursors.none);
+
+    await mouse.moveTo(const Offset(610, 320));
+    await tester.pumpAndSettle();
+    expect(controlsOpacity(tester), 1);
+    expect(cursor(), isNot(SystemMouseCursors.none));
+    await mouse.moveTo(tester.getCenter(find.byTooltip('退出全屏').first));
+    await tester.pump(const Duration(seconds: 4));
+    expect(controlsOpacity(tester), 1);
+    await tester.tap(find.byTooltip('清晰度').first);
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+    await mouse.moveTo(const Offset(600, 300));
+    await tester.pump(const Duration(seconds: 4));
+    expect(controlsOpacity(tester), 1);
+    expect(cursor(), isNot(SystemMouseCursors.none));
+    Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+    await tester.pumpAndSettle();
+    await mouse.moveTo(const Offset(620, 320));
+    await tester.pump(const Duration(seconds: 4));
+    expect(cursor(), SystemMouseCursors.none);
+
+    await created.single.pause();
+    await tester.pumpAndSettle();
+    expect(controlsOpacity(tester), 1);
+    expect(cursor(), isNot(SystemMouseCursors.none));
+    await created.single.play();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 4));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('全屏'), findsWidgets);
+    expect(cursor(), isNot(SystemMouseCursors.none));
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 4));
+    expect(cursor(), SystemMouseCursors.none);
+  }, variant: TargetPlatformVariant({
+    TargetPlatform.windows,
+    TargetPlatform.macOS,
+    TargetPlatform.linux,
+  }));
 
   testWidgets('片尾自动连播不唤出控制层，也不闪加载圈', (WidgetTester tester) async {
     await pumpPlayer(tester);

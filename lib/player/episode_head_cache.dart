@@ -6,8 +6,8 @@ import 'dart:typed_data';
 import '../services/dlna/mp4_range.dart';
 import 'video_output.dart' show kCdnUserAgent;
 
-/// Keeps the start of one progressive MP4 in memory. The same native
-/// player reads it over loopback and streams the remaining bytes on demand.
+/// 在内存中缓存一个渐进式 MP4 的片头。播放器通过回环地址读取缓存，
+/// 超出缓存范围的字节由本地服务按需从源站获取。
 class EpisodeHeadCache {
   EpisodeHeadCache(this.source);
 
@@ -180,7 +180,7 @@ class EpisodeHeadCache {
       }
       await response.close();
     } catch (_) {
-      // Truncate the response so the player can retry the original URL.
+      // 中断未完成的响应，让播放器能用原始地址重试。
       response.deadline = Duration.zero;
     }
   }
