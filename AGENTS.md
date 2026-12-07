@@ -79,6 +79,7 @@ buildNumber = major*100 + minor*10 + patch      # 1.1.2 -> 112
 | Windows 便携版 | `ApexDrama-<ver>-windows-x64.zip` |
 | iOS（未签名） | `ApexDrama-<ver>_ios_unsigned.ipa` |
 | macOS 通用包 | `ApexDrama-<ver>-macos-universal.zip` |
+| Linux x64 桌面包 | `ApexDrama-<ver>-linux-x64.tar.gz` |
 
 APK 带 `v` 前缀，Windows 包不带。命名必须包含 `arm64-v8a` / `windows-x64`，
 否则 `update_service.dart` 的资产筛选挑不到（会回退到 Release 页面）。
@@ -88,6 +89,8 @@ AltStore / SideStore / Sideloadly 自签安装。2026-12-01 已由维护者在 M
 iOS 模拟器验证播放与基本使用正常。后续发版只追加自签安装指引，不再固定添加
 「iOS 未测试 / 未验证 / 可能无法播放」提示；模拟器验证不表述为真机验证。
 macOS 使用 Universal 通用包，支持 Intel x86_64 与 Apple Silicon arm64，最低 macOS 13.0。
+Linux 包解压得到 `bundle/`，只提供网页下载：`update_service` 不识别 Linux 资产，
+应用内更新在 Linux 保持禁用。
 
 ## 发版流程
 
