@@ -866,13 +866,25 @@ class _EpisodeSectionState extends State<_EpisodeSection> {
                 ),
               ),
             ),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: <Widget>[
-              for (int index = 0; index < visible; index++)
-                _EpisodeChip(
-                  number: index + 1,
+          // 列数随可用宽度自适应，格子均摊余量，避免固定 44 宽时
+          // 差几 dp 就少一整列、右侧堆出大块空档（issue #95）。
+          LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints constraints) {
+              const double gap = 8;
+              const double minChipWidth = 44;
+              final double maxW = constraints.maxWidth;
+              final int columns =
+                  ((maxW + gap) / (minChipWidth + gap)).floor().clamp(4, 12);
+              final double chipWidth =
+                  (maxW - (columns - 1) * gap) / columns;
+              return Wrap(
+                spacing: gap,
+                runSpacing: 8,
+                children: <Widget>[
+                  for (int index = 0; index < visible; index++)
+                    _EpisodeChip(
+                      width: chipWidth,
+                      number: index + 1,
                   selected: _downloadSelectMode
                       ? _downloadSelected.contains(index + 1)
                       : index + 1 == widget.selectedEpisode,
@@ -898,8 +910,10 @@ class _EpisodeSectionState extends State<_EpisodeSection> {
                     }
                     widget.onSelect(index + 1);
                   },
-                ),
-            ],
+                    ),
+                ],
+              );
+            },
           ),
           if (_downloadSelectMode && _downloadSelected.isNotEmpty) ...<Widget>[
             const SizedBox(height: 12),
@@ -948,6 +962,7 @@ class _EpisodeChip extends StatelessWidget {
     required this.number,
     required this.selected,
     required this.onTap,
+    this.width = 44,
     this.enabled = true,
     this.focusNode,
     this.onLongPress,
@@ -955,6 +970,9 @@ class _EpisodeChip extends StatelessWidget {
 
   /// 仅首集传入：切季后用来把遥控器焦点接进新列表。
   final FocusNode? focusNode;
+
+  /// 格子宽度：由外层 LayoutBuilder 均摊可用宽度得出。
+  final double width;
 
   final int number;
   final bool selected;
@@ -982,7 +1000,7 @@ class _EpisodeChip extends StatelessWidget {
         focusNode: focusNode,
         onLongPress: onLongPress,
         child: SizedBox(
-          width: 44,
+          width: width,
           height: 44,
           child: Center(
             child: Text(
