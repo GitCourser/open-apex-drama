@@ -407,6 +407,26 @@ jobs:
           echo "--- NOTES.md（含 macOS 说明）---"
           cat NOTES.md
 
+      # Linux 包不含 libmpv，且按 glibc 2.39 构建，用户最容易把「缺库」当成
+      # 「包坏了」。说明固定追加，不依赖 updates.json 是否写了这一段。
+      - name: Append the Linux note
+        run: |
+          ver="${{ steps.v.outputs.name }}"
+          {
+            echo ""
+            echo "## Linux"
+            echo ""
+            echo "\`ApexDrama-${ver}-linux-x64.tar.gz\` 解压得到 \`bundle/\` 目录，"
+            echo "在终端里进入该目录运行 \`./apexduanju\` 即可。"
+            echo ""
+            echo "运行需要系统的 GTK 3 与 libmpv（Ubuntu 24.04 / Debian 13 上执行"
+            echo "\`sudo apt install libmpv2\`）。包按 glibc 2.39 构建，支持"
+            echo "Ubuntu 24.04 及以上、Debian 13 及以上；Ubuntu 22.04 与 Debian 12"
+            echo "不覆盖。Linux 暂不提供应用内更新，新版本请回到本页下载。"
+          } >> NOTES.md
+          echo "--- NOTES.md（含 Linux 说明）---"
+          cat NOTES.md
+
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
