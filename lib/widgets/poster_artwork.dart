@@ -46,11 +46,16 @@ class PosterArtwork extends StatelessWidget {
         if (hasCover)
           LayoutBuilder(
             builder: (BuildContext context, BoxConstraints constraints) {
-              // 按实际布局宽度解码：源图常见 750~1080 宽，而桌面卡片只有
-              // 一两百逻辑像素，全尺寸解码白白占内存与 UI 线程时间。
+              // 按布局宽度解码，但收敛到 256 像素一档（向上取整）：源图常见
+              // 750~1080 宽，而桌面卡片只有一两百逻辑像素，全尺寸解码白白占
+              // 内存与 UI 线程时间。收敛档位让 ImageCache 的 key 不随布局
+              // 微抖（旋转/滚动/状态栏变化）漂移——横竖屏往返时各自命中
+              // 之前已解码的那一份，避免整页封面重解 HEIC 造成掉帧。
               final double width = constraints.maxWidth;
               final int? cacheWidth = width.isFinite && width > 0
-                  ? (width * MediaQuery.devicePixelRatioOf(context)).round()
+                  ? ((width * MediaQuery.devicePixelRatioOf(context)) / 256)
+                      .ceil() *
+                      256
                   : null;
               return _CoverImage(drama: drama, cacheWidth: cacheWidth);
             },

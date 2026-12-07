@@ -587,6 +587,41 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       defaultTargetPlatform == TargetPlatform.windows ||
       defaultTargetPlatform == TargetPlatform.linux;
 
+  /// 移动端全屏态按返回需要先恢复竖屏再退出页面。
+  ///
+  /// 不拦的话系统直接 pop：详情页先被横屏宽布局渲染一帧，随后系统旋转
+  /// 动画 + 竖屏全量重排叠在页面转场上，表现就是「返回卡、闪一下平板样式」。
+  bool get _backNeedsPortraitExit =>
+      _isMobilePlatform && !_isWindowFullscreenPlatform && !_miniPlayer && _isFullscreen;
+
+  /// 返回前把方向与系统栏恢复成竖屏态，并等系统真正转回竖屏。
+  ///
+  /// 轮询 MediaQuery 方向（最多 1.2 秒），旋转完成后再留两帧让详情页
+  /// 先完成竖屏布局，pop 时它就是以竖屏姿态接住转场，不再有横屏帧。
+  Future<void> _restorePortraitBeforePop() async {
+    if (_isFullscreen) {
+      _isFullscreen = false;
+      if (mounted) {
+        setState(() {});
+      }
+    }
+    SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+      DeviceOrientation.portraitUp,
+    ]);
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    final Stopwatch elapsed = Stopwatch()..start();
+    while (elapsed.elapsed < const Duration(milliseconds: 1200)) {
+      if (!mounted) {
+        return;
+      }
+      if (MediaQuery.orientationOf(context) == Orientation.portrait) {
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+  }
+
   /// 是否启用第二路预加载实现无缝连播。
   ///
   /// 仅桌面且未注入假播放器：widget 测试没有原生解码器，注入的假播放器
@@ -3703,7 +3738,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         !showControls &&
         !(windowsLocked && _unlockVisible);
 
-    return CallbackShortcuts(
+    return PopScope(
+      canPop: !_backNeedsPortraitExit,
+      onPopInvokedWithResult: (bool didPop, Object? result) async {
+        if (didPop) {
+          return;
+        }
+        // 移动端全屏态：先转回竖屏再退出，详情页不再经历横屏帧。
+        await _restorePortraitBeforePop();
+        if (context.mounted) {
+          Navigator.of(context).pop();
+        }
+      },
+      child: CallbackShortcuts(
       bindings: _shortcutBindings,
       child: Focus(
         focusNode: _pageFocus,
@@ -4310,6 +4357,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           ),
         ),
       ),
+    ),
     );
   }
 }
