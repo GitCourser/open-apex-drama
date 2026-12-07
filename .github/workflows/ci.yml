@@ -70,4 +70,7 @@ jobs:
       - run: flutter pub get
 
       - name: Build Linux
-        run: flutter build linux --release
+        run: |
+          flutter build linux --release
+          # Go 桥接库必须真的进了 bundle，否则「构建成功」但装出来是空壳。
+          test -f build/linux/x64/release/bundle/lib/libopenhongguo.so
