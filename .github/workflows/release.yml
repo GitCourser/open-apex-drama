@@ -264,9 +264,82 @@ jobs:
           path: out/*.ipa
           if-no-files-found: error
 
+  # Linux 桌面包：把 build/linux/x64/release/bundle 整个目录打成 tar.gz，
+  # 与 macOS 一样只有一个顶层目录，解压后直接运行 bundle/apexduanju。
+  # 包内不含 libmpv（media_kit 链接系统库），运行需系统安装 libmpv。
+  # runner 固定 ubuntu-24.04：ubuntu-latest 已切到 26.04（glibc 2.43），
+  # 那样编出的包在 24.04 / Debian 13 上起不来；docs/build.md 的依赖清单
+  # 也以 24.04 为准（libmpv-dev 0.37）。
+  linux:
+    name: Build Linux package
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version from tag
+        id: v
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          if ! [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::tag 必须是 vx.y.z 形式，当前为 ${GITHUB_REF_NAME}"
+            exit 1
+          fi
+          IFS=. read -r major minor patch <<< "$tag"
+          echo "name=$tag" >> "$GITHUB_OUTPUT"
+          echo "code=$((major * 100 + minor * 10 + patch))" >> "$GITHUB_OUTPUT"
+
+      - name: Sync pubspec version with tag
+        run: |
+          sed -i -E "s/^version: .*/version: ${{ steps.v.outputs.name }}+${{ steps.v.outputs.code }}/" pubspec.yaml
+          grep -n '^version:' pubspec.yaml
+
+      # 依赖清单与 docs/build.md「Linux 桌面开发」一致：
+      # GTK 工具链 + libmpv/libepoxy（media_kit_video 用 pkg-config 查找）。
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config libgtk-3-dev \
+            libstdc++-12-dev libmpv-dev libepoxy-dev
+
+      # 构建期用 Go 把 SDK 核心编成 libopenhongguo.so，版本与 macOS job 一致。
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: false
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+
+      - name: Build Linux release bundle
+        run: flutter build linux --release
+
+      - name: Stage artifacts
+        run: |
+          set -eu
+          bundle="build/linux/x64/release/bundle"
+          # 缺任一个都说明构建不完整：可执行文件本体、Go 桥接库。
+          test -x "$bundle/apexduanju"
+          test -f "$bundle/lib/libopenhongguo.so"
+          mkdir -p out
+          tar -czf "out/ApexDrama-${{ steps.v.outputs.name }}-linux-x64.tar.gz" \
+            -C build/linux/x64/release bundle
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: out/*.tar.gz
+          if-no-files-found: error
+
   publish:
     name: Publish release
-    needs: [android, windows, macos, ios]
+    needs: [android, windows, macos, ios, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -348,4 +421,5 @@ jobs:
             dist/ApexDrama-$ver-windows-x64-setup.exe \
             dist/ApexDrama-$ver-windows-x64.zip \
             dist/ApexDrama-$ver-macos-universal.zip \
+            dist/ApexDrama-$ver-linux-x64.tar.gz \
             dist/ApexDrama-${ver}_ios_unsigned.ipa
