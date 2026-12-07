@@ -3617,7 +3617,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       compact: compact,
       speedLabel: _speedLabel,
       onSpeed: _showSpeedSheet,
-      onOpenEpisodes: _showEpisodes,
       danmakuOn: _danmakuOn,
       onToggleDanmaku: _toggleDanmaku,
       onDanmakuSettings: () => showDanmakuSettings(context),
@@ -3724,6 +3723,21 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             onPressed: _toggleMiniPlayer,
           )
         : null;
+    // 横屏片源 + 竖屏播放：画面下方会留出黑边，在黑边右侧放一个「全屏」
+    // 快捷入口（抖音式）。只对真横屏片源生效；画面本来就竖着铺满时没有
+    // 黑边可放，也就没有这个入口。黑边太浅（<40）时不放，避免压到进度条。
+    final Rect fullscreenHintVideoRect = danmakuVideoRect(
+      area: MediaQuery.sizeOf(context),
+      videoWidth: _videoWidth,
+      videoHeight: _videoHeight,
+    );
+    final bool showFullscreenHint =
+        compactControls &&
+        !locked &&
+        _error == null &&
+        _videoHeight > 0 &&
+        _videoWidth > _videoHeight &&
+        screenHeight - fullscreenHintVideoRect.bottom >= 40;
     final Widget? miniPlayerControls = _miniPlayer ? _buildMiniPlayerControls() : null;
     // 连播过渡期间控制层必须完全收起（含小窗的加载/错误兜底）。
     final bool showControls =
@@ -4161,6 +4175,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                               // 手机端才收进右侧操作栏；
                                               // Windows 始终保持原桌面布局。
                                               compact: compactControls,
+                                              // 竖屏选集条用的集号与总集数。
+                                              episodeNumber: _episode,
+                                              episodeTotal: _episodeCount > 0
+                                                  ? _episodeCount
+                                                  : drama.episodes,
                                             ),
                                           )
                                         else
@@ -4246,6 +4265,21 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                           ),
                         ),
                       ),
+                      // 竖屏播放横屏片源：黑边里的「全屏」快捷入口，水平居中。
+                      // 刻意放在控制层外面——它不随控制层自动隐藏，
+                      // 否则画面一暗用户就没机会发现这个入口。
+                      if (showFullscreenHint)
+                        Positioned(
+                          top: fullscreenHintVideoRect.bottom + 4,
+                          left: 0,
+                          right: 0,
+                          child: Center(
+                            child: _PortraitFullscreenHint(
+                              key: const Key('portrait-fullscreen-hint'),
+                              onPressed: _toggleFullscreen,
+                            ),
+                          ),
+                        ),
                       // 移动端暂停反馈：中心半透明灰白播放图标（抖音式）。
                       IgnorePointer(
                         child: AnimatedOpacity(
@@ -4786,6 +4820,8 @@ class _PlaybackProgress extends StatelessWidget {
     required this.isFullscreen,
     required this.onToggleFullscreen,
     this.compact = false,
+    this.episodeNumber = 1,
+    this.episodeTotal = 0,
   });
 
   final Player player;
@@ -4812,6 +4848,10 @@ class _PlaybackProgress extends StatelessWidget {
   final bool isFullscreen;
   final VoidCallback onToggleFullscreen;
   final bool compact;
+
+  /// 竖屏底部选集条要显示的当前集与总集数（0 = 未知）。
+  final int episodeNumber;
+  final int episodeTotal;
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -4870,6 +4910,19 @@ class _PlaybackProgress extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 2),
+                    // 移动端竖屏：进度条下方一行选集入口，点开选集面板。
+                    // 侧栏的选集已移除，这里是竖屏唯一的选集入口，所以只有
+                    // 「确定只有一集」（电影 / 单集）才不展示；分集没拉到
+                    // （总数为 0）仍要留着，否则用户会没有入口。
+                    if (compact && episodeTotal != 1)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4, bottom: 6),
+                        child: _CompactEpisodeBar(
+                          episodeNumber: episodeNumber,
+                          total: episodeTotal,
+                          onTap: onOpenEpisodes,
+                        ),
+                      ),
                     Row(
                       children: <Widget>[
                         // 移动端竖屏：点画面暂停、上下滑切集；全屏与倍速
@@ -4998,6 +5051,138 @@ class _PlaybackProgress extends StatelessWidget {
   }
 }
 
+/// 竖屏播放横屏片源时，画面下方黑边右侧的「全屏」入口。
+/// 常驻显示（不进控制层），点一下进横屏全屏，和顶栏的全屏按钮同一个动作。
+class _PortraitFullscreenHint extends StatelessWidget {
+  const _PortraitFullscreenHint({super.key, required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: '全屏播放',
+      child: Material(
+        color: const Color(0x73000000),
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onPressed,
+          child: Container(
+            height: 32,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0x1FFFFFFF)),
+            ),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(
+                  Icons.fullscreen_rounded,
+                  size: 16,
+                  color: Color(0xE6FFFFFF),
+                ),
+                SizedBox(width: 4),
+                Text(
+                  '全屏',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 1.2,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xE6FFFFFF),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 移动端竖屏、进度条下方的选集入口。
+/// 一行深色胶囊：列表图标 +「选集」+ 当前集 / 总集数 + 上箭头，
+/// 点开的是和右侧操作栏同一个选集面板。
+class _CompactEpisodeBar extends StatelessWidget {
+  const _CompactEpisodeBar({
+    required this.episodeNumber,
+    required this.total,
+    required this.onTap,
+  });
+
+  final int episodeNumber;
+  final int total;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final String count = total > 0 ? '共 $total 集' : '';
+    final String subtitle = count.isEmpty
+        ? '第 $episodeNumber 集'
+        : '第 $episodeNumber 集 · $count';
+    return Semantics(
+      button: true,
+      label: '选集，当前$subtitle',
+      child: Material(
+        color: const Color(0x8C141418),
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Container(
+            height: 40,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0x1FFFFFFF)),
+            ),
+            child: Row(
+              children: <Widget>[
+                const Icon(
+                  Icons.video_library_outlined,
+                  size: 17,
+                  color: Color(0xFFE8E8EC),
+                ),
+                const SizedBox(width: 8),
+                const Text(
+                  '选集',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    height: 1.2,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      height: 1.2,
+                      color: Color(0xB3FFFFFF),
+                    ),
+                  ),
+                ),
+                const Icon(
+                  Icons.keyboard_arrow_up_rounded,
+                  size: 20,
+                  color: Color(0xB3FFFFFF),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 底部控制行的文字按钮（倍速「1.5x」等）。
 class _RailTextAction extends StatelessWidget {
   const _RailTextAction({required this.label, required this.onTap});
@@ -5108,7 +5293,6 @@ class _ActionRail extends StatelessWidget {
     required this.onShare,
     required this.speedLabel,
     required this.onSpeed,
-    required this.onOpenEpisodes,
     required this.danmakuOn,
     required this.onToggleDanmaku,
     required this.onDanmakuSettings,
@@ -5121,7 +5305,6 @@ class _ActionRail extends StatelessWidget {
   final VoidCallback onShare;
   final String speedLabel;
   final VoidCallback onSpeed;
-  final VoidCallback onOpenEpisodes;
   final bool danmakuOn;
   final VoidCallback onToggleDanmaku;
   final VoidCallback onDanmakuSettings;
@@ -5137,13 +5320,8 @@ class _ActionRail extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         if (compact) ...<Widget>[
-          // 倍速已上移顶栏；胶囊只保留选集 / 弹幕 / 设置 / 收藏。
-          _RailAction(
-            icon: Icons.list_rounded,
-            label: '选集',
-            onTap: onOpenEpisodes,
-          ),
-          const SizedBox(height: 10),
+          // 倍速已上移顶栏；选集改由底部选集条承担（带集数信息、更靠拇指），
+          // 胶囊只保留弹幕 / 设置 / 收藏。
           _RailAction(
             icon: danmakuOn
                 ? Icons.subtitles_rounded
