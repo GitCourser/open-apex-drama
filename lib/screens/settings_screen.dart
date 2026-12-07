@@ -14,6 +14,7 @@ import '../app_state/cast_prefs.dart';
 import '../app_state/playback_prefs.dart';
 import '../app_state/profile.dart';
 import '../app_state/tv_prefs.dart';
+import '../providers/data_providers.dart';
 import '../providers/sync_providers.dart';
 import '../services/diagnostic_log.dart';
 import '../services/update_prompt.dart';
@@ -487,8 +488,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ValueListenableBuilder<UserProfile>(
                         valueListenable: profileNotifier,
                         builder: (BuildContext context, UserProfile profile, _) {
-                          // 默认隐藏调试入口，仅「上玄」可见。
-                          if (Platform.isLinux ||
+                          // 默认隐藏调试入口，仅「上玄」可见；且只在该构建
+                          // 带 SDK 桥时展示（Linux 无桥的裁剪构建不提供）。
+                          final bool sdkReady =
+                              ref.read(dataModeProvider.notifier).sdkAvailable;
+                          if (!sdkReady ||
                               profile.nickname.trim() != _debugNickname) {
                             return const SizedBox.shrink();
                           }
@@ -778,7 +782,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ValueListenableBuilder<UserProfile>(
           valueListenable: profileNotifier,
           builder: (BuildContext context, UserProfile profile, _) {
-            if (Platform.isLinux || profile.nickname.trim() != _debugNickname) {
+            final bool sdkReady =
+                ref.read(dataModeProvider.notifier).sdkAvailable;
+            if (!sdkReady || profile.nickname.trim() != _debugNickname) {
               return const SizedBox.shrink();
             }
             return SettingsGroup(

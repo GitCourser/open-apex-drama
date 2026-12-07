@@ -135,6 +135,33 @@ void main() {
     });
   });
 
+  group('平台判据与 shim 路径', () {
+    test('Windows 与 Linux 启用回退，macOS / 移动端不启用', () {
+      expect(heicFallbackEnabledFor(isWindows: true, isLinux: false), isTrue);
+      expect(heicFallbackEnabledFor(isWindows: false, isLinux: true), isTrue);
+      expect(heicFallbackEnabledFor(isWindows: false, isLinux: false), isFalse);
+    });
+
+    test('Windows 只尝试裸文件名', () {
+      expect(
+        heicShimCandidates(isWindows: true, executablePath: 'C:/app/x.exe'),
+        <String>['heifshim.dll'],
+      );
+    });
+
+    test('Linux 先试 bundle/lib 绝对路径，再退回裸文件名', () {
+      const String exe = '/opt/apex/apexduanju';
+      final List<String> candidates =
+          heicShimCandidates(isWindows: false, executablePath: exe);
+      expect(candidates.length, 2);
+      expect(
+        candidates.first,
+        '${File(exe).parent.path}/lib/libheifshim.so',
+      );
+      expect(candidates.last, 'libheifshim.so');
+    });
+  });
+
   group('封面组件回退行为', () {
     testWidgets('解码失败且非 HEIC 文件时保持渐变占位，不影响页面',
         (WidgetTester tester) async {
@@ -303,6 +330,52 @@ void main() {
         await _settleRealIo(tester);
 
         expect(find.byType(RawImage), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    });
+
+    testWidgets('Linux 分支：HEIC 封面原解码失败后走包内解码并出图',
+        (WidgetTester tester) async {
+      await tester.runAsync(() async {
+        final int ts = DateTime.now().microsecondsSinceEpoch;
+        final File file = File('${Directory.systemTemp.path}/heic_linux_$ts.heic');
+        await file.writeAsBytes(_ftypBox(major: 'heic', compat: ['mif1']));
+
+        final CoverCache originalCache = CoverCache.instance;
+        CoverCache.instance = CoverCache.forTesting(
+          (String url, String key) => Stream<File>.value(file),
+        );
+        // Linux 上 isHeicFallbackPlatform() 为真；这里用同样的判据注入，
+        // 让「平台放行 → 文件头判定 → 包内解码 → 出图」整条链路都可断言。
+        int decodeCalls = 0;
+        heicFallbackPlatformOverride = () => heicFallbackEnabledFor(
+              isWindows: false,
+              isLinux: true,
+            );
+        heicDecoderOverride = (String path) async {
+          decodeCalls++;
+          expect(path, file.path);
+          return _rgbaResult(3, 2);
+        };
+        addTearDown(() {
+          CoverCache.instance = originalCache;
+          heicFallbackPlatformOverride = null;
+          heicDecoderOverride = null;
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SizedBox.expand(child: PosterArtwork(drama: _testDrama('l'))),
+            ),
+          ),
+        );
+        await _settleRealIo(tester);
+
+        expect(decodeCalls, 1);
+        final RawImage raw = tester.widget<RawImage>(find.byType(RawImage));
+        expect(raw.image!.width, 3);
+        expect(raw.image!.height, 2);
         expect(tester.takeException(), isNull);
       });
     });
