@@ -1,5 +1,6 @@
 # PR 与 master 推送的静态检查与单元测试。
-# 只做质量门禁，不构建产物、不接触签名与 Release。
+# 另有一个 Linux release 构建门禁：只验证桌面工具链与 Go 桥接能编出包，
+# 不接触签名与 Release。
 
 name: CI
 
@@ -38,3 +39,38 @@ jobs:
 
       - name: Test
         run: flutter test
+
+  # 与 release.yml 的 linux job 同一环境（ubuntu-24.04、同一份 apt 依赖与
+  # Go 版本），只是不打包、不上传：PR 阶段就能发现 Linux 构建链路回归。
+  build-linux:
+    name: Build Linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config libgtk-3-dev \
+            libstdc++-12-dev libmpv-dev libepoxy-dev
+
+      # 构建期用 Go 把 SDK 核心编成 libopenhongguo.so。
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: false
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+
+      - name: Build Linux
+        run: |
+          flutter build linux --release
+          # Go 桥接库必须真的进了 bundle，否则「构建成功」但装出来是空壳。
+          test -f build/linux/x64/release/bundle/lib/libopenhongguo.so

@@ -45,7 +45,11 @@ flutter build linux --release
 首次构建会多花一两分钟编 Go 核心；`--dart-define=USE_MOCK=true` 仍可启动纯演示数据版，
 `--dart-define=LINUX_SDK_BRIDGE=false` 则用于不含原生桥的裁剪构建。
 
-Linux 实验版的观看历史和收藏保存在本机，WebDAV 云同步显示「敬请期待」。应用内更新将在提供 Linux 发布包后开放。
+发版由 CI 在 `ubuntu-24.04` 上构建，把 `build/linux/x64/release/bundle/` 打成
+`ApexDrama-<版本>-linux-x64.tar.gz`（解压得到 `bundle/`）；包内不含 libmpv，运行需系统安装，
+glibc 需 2.39 以上。
+
+Linux 实验版的观看历史和收藏保存在本机，WebDAV 云同步显示「敬请期待」。应用内更新在 Linux 保持禁用，只提供网页下载。
 
 封面是 HEIC 时 Linux 引擎解不了（`Invalid image data`），与 Windows 一样由随包的
 `linux/heic_so/`（libheif + libde265 + shim）在应用内解码兜底；构建命令与产物核对见
