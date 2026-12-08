@@ -304,6 +304,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   bool _miniPlayer = false;
   double? _miniSeekPreview;
   bool _windowBusy = false;
+
+  /// macOS 窗口置顶态：窗口被遮挡时 AppKit 会节流渲染导致画面定格、声音停，
+  /// 置顶后窗口始终可见即可持续播放。仅播放页内有效，退页时复位。
+  bool _windowPinned = false;
   double _volume = 1.0;
   Offset? _pointerStart;
   String? _error;
@@ -1147,6 +1151,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _lifecycle.dispose();
     _unlockHideTimer?.cancel();
     _pendingTapTimer?.cancel();
+    // macOS 置顶必须在退页时复位，否则退出播放页后窗口永久悬浮。
+    _restoreWindowPin();
     if (_miniPlayer) {
       unawaited(_miniPlayerChannel.invokeMethod<void>('exit').catchError(
         (Object error) => debugPrint('mini player restore error: $error'),
@@ -2195,6 +2201,40 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       defaultTargetPlatform == TargetPlatform.macOS ||
       defaultTargetPlatform == TargetPlatform.linux;
 
+  /// 是否展示 macOS 窗口置顶入口。
+  ///
+  /// Windows 的置顶是原生图钉（系统标题栏，Dart 不掌握其状态），这里只在
+  /// macOS 显示，避免两端入口与状态不同步。用 defaultTargetPlatform 以便测试覆盖。
+  bool get _isMacOSPlatform => defaultTargetPlatform == TargetPlatform.macOS;
+
+  /// 切换 macOS 窗口置顶：置顶后窗口不被遮挡，AppKit 不会节流渲染，
+  /// 画面与声音持续播放。[_windowBusy] 与小窗/全屏共用，防止形态切换重入。
+  Future<void> _toggleWindowPin() async {
+    if (!_isMacOSPlatform || _windowBusy) return;
+    _windowBusy = true;
+    final bool pin = !_windowPinned;
+    try {
+      await windowManager.setAlwaysOnTop(pin);
+      if (mounted) setState(() => _windowPinned = pin);
+    } catch (error) {
+      debugPrint('windowManager pin error: $error');
+    } finally {
+      _windowBusy = false;
+    }
+  }
+
+  /// 退页/异常兜底：把 macOS 置顶态复位，避免退出播放页后窗口永久悬浮。
+  /// dispose 里 fire-and-forget，吞异常只打日志。
+  void _restoreWindowPin() {
+    if (!_isMacOSPlatform || !_windowPinned) return;
+    _windowPinned = false;
+    unawaited(
+      windowManager.setAlwaysOnTop(false).catchError(
+        (Object error) => debugPrint('windowManager unpin error: $error'),
+      ),
+    );
+  }
+
   Future<void> _toggleMiniPlayer() async {
     if (_windowBusy) return;
     _windowBusy = true;
@@ -2246,6 +2286,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       // 兜底：全屏链路里 window_manager 会把窗口标成不可 resize，
       // 某些失败路径会残留，表现为标题栏拖不动、边框拉不动。
       await windowManager.setResizable(true);
+      // macOS 原生全屏是独立 Space，退出后 floating level 可能丢失；
+      // 仍处于置顶态时补回来，保持「不被遮挡即持续播放」。
+      if (_isMacOSPlatform && _windowPinned) {
+        try {
+          await windowManager.setAlwaysOnTop(true);
+        } catch (error) {
+          debugPrint('windowManager repin after fullscreen error: $error');
+        }
+      }
     }
   }
 
@@ -4100,6 +4149,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                       downloadTooltip: _downloadLabelNow.isEmpty
                                           ? '下载本集'
                                           : _downloadLabelNow,
+                                      onPin: _isMacOSPlatform
+                                          ? _toggleWindowPin
+                                          : null,
+                                      pinned: _windowPinned,
                                     )),
                                   ),
                                   // 播放锁与 Windows 缓存开关放在顶栏下方。
@@ -4521,6 +4574,8 @@ class _PlayerTopBar extends StatelessWidget {
     this.onDownload,
     this.downloadDone = false,
     this.downloadTooltip = '下载本集',
+    this.onPin,
+    this.pinned = false,
   });
 
   final Drama drama;
@@ -4548,6 +4603,10 @@ class _PlayerTopBar extends StatelessWidget {
   final VoidCallback? onDownload;
   final bool downloadDone;
   final String downloadTooltip;
+
+  /// macOS 窗口置顶入口：null 不展示（仅 macOS 有），[pinned] 决定图标与文案。
+  final VoidCallback? onPin;
+  final bool pinned;
 
   @override
   Widget build(BuildContext context) {
@@ -4615,6 +4674,13 @@ class _PlayerTopBar extends StatelessWidget {
                   : Icons.download_rounded,
               tooltip: downloadTooltip,
               onPressed: downloadDone ? null : onDownload,
+            ),
+          // macOS 窗口置顶：置顶后窗口不被遮挡，画面与声音持续播放。
+          if (onPin != null)
+            _GlassSquareButton(
+              icon: pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+              tooltip: pinned ? '取消置顶' : '窗口置顶',
+              onPressed: onPin,
             ),
           // 定时关闭：竖屏与宽屏布局都放在顶栏右侧，标题是 Expanded 不会挤溢出。
           SleepTimerEntry(timer: sleepTimer, onTap: onSleepTimer),

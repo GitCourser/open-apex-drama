@@ -767,6 +767,79 @@ void main() {
     }
   });
 
+  testWidgets('macOS window pin toggles and restores on disposal', (
+    WidgetTester tester,
+  ) async {
+    const MethodChannel channel = MethodChannel('window_manager');
+    final List<MethodCall> calls = <MethodCall>[];
+    final TestDefaultBinaryMessenger messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+      calls.add(call);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      await pumpScreen(
+        tester,
+        PlayerScreen(drama: mockHero),
+        size: const Size(1280, 720),
+      );
+      expect(find.byTooltip('窗口置顶'), findsOneWidget);
+      expect(find.byTooltip('取消置顶'), findsNothing);
+
+      await tester.tap(find.byTooltip('窗口置顶'));
+      await tester.pumpAndSettle();
+      expect(
+        calls.where((call) => call.method == 'setAlwaysOnTop').single.arguments,
+        isA<Map<Object?, Object?>>()
+            .having((args) => args['isAlwaysOnTop'], 'isAlwaysOnTop', isTrue),
+      );
+      expect(find.byTooltip('取消置顶'), findsOneWidget);
+
+      calls.clear();
+      await tester.tap(find.byTooltip('取消置顶'));
+      await tester.pumpAndSettle();
+      expect(
+        calls.where((call) => call.method == 'setAlwaysOnTop').single.arguments,
+        isA<Map<Object?, Object?>>().having(
+          (args) => args['isAlwaysOnTop'],
+          'isAlwaysOnTop',
+          isFalse,
+        ),
+      );
+
+      // 再次置顶后退页：dispose 必须把置顶态复位，避免窗口永久悬浮。
+      calls.clear();
+      await tester.tap(find.byTooltip('窗口置顶'));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      expect(
+        calls
+            .where((call) => call.method == 'setAlwaysOnTop')
+            .map((call) => (call.arguments as Map)['isAlwaysOnTop'])
+            .toList(),
+        contains(false),
+      );
+      expect(tester.takeException(), isNull);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('window pin entry is macOS only', (WidgetTester tester) async {
+    await pumpScreen(
+      tester,
+      PlayerScreen(drama: mockHero),
+      size: const Size(1280, 720),
+    );
+    expect(find.byTooltip('窗口置顶'), findsNothing);
+    expect(find.byTooltip('取消置顶'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
   testWidgets('Windows mini player restores on Escape, button and disposal', (
     WidgetTester tester,
   ) async {

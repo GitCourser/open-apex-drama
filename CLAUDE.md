@@ -101,9 +101,14 @@ SDK fork 的 Flutter 包没有 macos 平台，所以 **macOS 不走插件**：
 `dev.openhongguo/flutter`，转调 Go c-archive 静态库的 C ABI。细节与分发方式
 （ad-hoc 签名、清隔离标记）见 `docs/build.md` 的「macOS 分发」一节。
 
-- `windowManager.ensureInitialized()` 对 macOS 同样要调（播放页窗口全屏用）；
+- `windowManager.ensureInitialized()` 对 macOS 同样要调（播放页窗口全屏、置顶用）；
   小窗通道 `apexduanju/mini_player` 仍只有 Windows 实现，`_isWindowsPlatform`
   没变，新增的 `_isWindowFullscreenPlatform` 才是「窗口全屏」的判据。
+- macOS 置顶走 `windowManager.setAlwaysOnTop`（播放页顶栏图钉，仅 macOS 显示）：
+  窗口被遮挡时 AppKit 会节流渲染导致画面定格、声音停，置顶即可持续播放。
+  Windows 的置顶是原生图钉（`windows/runner/caption_pin.cpp`），Dart 不掌握其状态，
+  所以两端入口刻意分开。置顶态在 `dispose` 复位、退出全屏后重设（原生全屏是独立
+  Space 会丢 floating level）；不做持久化，与 Windows 一致。
 - 更新链路的平台分支统一走 `UpdateTarget`（android / windows / macos），
   资产名 `ApexDrama-<版本>-macos-universal.zip`。macOS 只给网页下载，
   `UpdatePrompt` 隐藏「直连下载」按钮。
