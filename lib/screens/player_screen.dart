@@ -444,6 +444,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     // 空格例外：它是键盘快捷键，必须始终由这里消费。手机 compact 布局
     // 底部没有播放/暂停按钮，交给焦点链就再也回不来——暂停后控制层重显，
     // 焦点无处可落，第二次按空格毫无反应（外接键盘上表现为按一下就播不了）。
+    //
+    // 但焦点确实停在播放/暂停按钮上时，空格必须**放行**给按钮：HardwareKeyboard
+    // 的处理器与焦点链的 ActivateIntent 会各切一次（桌面实测两个都触发），
+    // 表现为「按空格播一下就停、再按又播一下就停」。按钮在点按时会拿到焦点，
+    // 所以这条路径很常见。
+    if (isSpace && _playButtonFocus.hasFocus) {
+      return false;
+    }
     if (!isSpace && _controlsVisible && !_controlsLocked) {
       return false;
     }
