@@ -444,6 +444,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     // 空格例外：它是键盘快捷键，必须始终由这里消费。手机 compact 布局
     // 底部没有播放/暂停按钮，交给焦点链就再也回不来——暂停后控制层重显，
     // 焦点无处可落，第二次按空格毫无反应（外接键盘上表现为按一下就播不了）。
+    //
+    // 但焦点确实停在播放/暂停按钮上时，空格必须**放行**给按钮：HardwareKeyboard
+    // 的处理器与焦点链的 ActivateIntent 会各切一次（桌面实测两个都触发），
+    // 表现为「按空格播一下就停、再按又播一下就停」。按钮在点按时会拿到焦点，
+    // 所以这条路径很常见。
+    if (isSpace && _playButtonFocus.hasFocus) {
+      return false;
+    }
     if (!isSpace && _controlsVisible && !_controlsLocked) {
       return false;
     }
@@ -5659,6 +5667,12 @@ class _EpisodeSheetState extends State<_EpisodeSheet> {
   /// 季切换请求序号：连点多个季时只认最后一次的结果。
   int _seasonToken = 0;
 
+  /// 分集网格滚动控制器：打开面板时定位到当前集所在行。
+  final ScrollController _gridController = ScrollController();
+
+  /// 是否需要在下一次布局后把网格滚到当前集（首次打开 / 换季拉回数据）。
+  bool _scrollToCurrentPending = false;
+
   @override
   void initState() {
     super.initState();
@@ -5669,6 +5683,13 @@ class _EpisodeSheetState extends State<_EpisodeSheet> {
       _loading = true; // initState 里直接赋值即可，无需 setState
       unawaited(_fetchEpisodes(_seriesId));
     }
+    _scrollToCurrentPending = true;
+  }
+
+  @override
+  void dispose() {
+    _gridController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadSeasons() async {
@@ -5708,6 +5729,8 @@ class _EpisodeSheetState extends State<_EpisodeSheet> {
         _episodes = list;
         _loading = false;
         _error = list.isEmpty ? '该季暂未开播，敬请期待' : null;
+        // 数据到位后布局会变，下一帧再定位当前集。
+        _scrollToCurrentPending = true;
       });
     } on ApiException catch (error) {
       if (!mounted || token != _seasonToken) {
@@ -5806,7 +5829,18 @@ class _EpisodeSheetState extends State<_EpisodeSheet> {
         // 中等 7 列、手机 5 列，避免百集面板被巨格撑爆。
         final double width = box.maxWidth;
         final int columns = width >= 560 ? 10 : (width >= 380 ? 7 : 5);
+        // 当前集所在行：打开面板时把网格滚过去，省得百集剧翻半天。
+        final int currentRow = sameSeason && widget.current > 0
+            ? _indexOfNumber(widget.current) ~/ columns
+            : -1;
+        if (_scrollToCurrentPending) {
+          _scrollToCurrentPending = false;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _scrollToCurrent(currentRow);
+          });
+        }
         return GridView.builder(
+          controller: _gridController,
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: columns,
