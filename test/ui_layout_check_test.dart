@@ -767,6 +767,67 @@ void main() {
     }
   });
 
+  testWidgets('macOS player page unpins via native channel on disposal', (
+    WidgetTester tester,
+  ) async {
+    // macOS 的置顶入口是原生标题栏图钉（apexduanju/window_pin，见
+    // macos/Runner/MainFlutterWindow.swift），Dart 只在退页时发 unpin 复位。
+    const MethodChannel channel = MethodChannel('apexduanju/window_pin');
+    final List<MethodCall> calls = <MethodCall>[];
+    final TestDefaultBinaryMessenger messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+      calls.add(call);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      await pumpScreen(
+        tester,
+        PlayerScreen(drama: mockHero),
+        size: const Size(1280, 720),
+      );
+      // 顶栏不再有 Dart 侧图钉入口，置顶按钮只在原生标题栏上。
+      expect(find.byTooltip('窗口置顶'), findsNothing);
+      expect(find.byTooltip('取消置顶'), findsNothing);
+      expect(calls, isEmpty);
+
+      // 退页：dispose 必须发 unpin 复位，避免窗口永久悬浮。
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      expect(
+        calls.map((call) => call.method),
+        contains('unpin'),
+      );
+      expect(tester.takeException(), isNull);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('player page never sends unpin off macOS', (WidgetTester tester) async {
+    const MethodChannel channel = MethodChannel('apexduanju/window_pin');
+    final List<MethodCall> calls = <MethodCall>[];
+    final TestDefaultBinaryMessenger messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+      calls.add(call);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    await pumpScreen(
+      tester,
+      PlayerScreen(drama: mockHero),
+      size: const Size(1280, 720),
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    expect(calls, isEmpty);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
   testWidgets('Windows mini player restores on Escape, button and disposal', (
     WidgetTester tester,
   ) async {

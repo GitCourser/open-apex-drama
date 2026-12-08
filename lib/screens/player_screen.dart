@@ -304,6 +304,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   bool _miniPlayer = false;
   double? _miniSeekPreview;
   bool _windowBusy = false;
+
+  /// macOS 窗口置顶：原生标题栏图钉（见 macos/Runner/MainFlutterWindow.swift
+  /// 的 WindowPinManager），状态归原生所有，与 Windows 的 caption 图钉一致。
+  /// 窗口被遮挡时 AppKit 会节流渲染导致画面定格、声音停，置顶即持续播放。
+  static const MethodChannel _windowPinChannel =
+      MethodChannel('apexduanju/window_pin');
   double _volume = 1.0;
   Offset? _pointerStart;
   String? _error;
@@ -1147,6 +1153,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _lifecycle.dispose();
     _unlockHideTimer?.cancel();
     _pendingTapTimer?.cancel();
+    // macOS 置顶必须在退页时复位，否则退出播放页后窗口永久悬浮。
+    _resetWindowPin();
     if (_miniPlayer) {
       unawaited(_miniPlayerChannel.invokeMethod<void>('exit').catchError(
         (Object error) => debugPrint('mini player restore error: $error'),
@@ -2195,6 +2203,23 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       defaultTargetPlatform == TargetPlatform.macOS ||
       defaultTargetPlatform == TargetPlatform.linux;
 
+  /// 是否需要退页时复位窗口置顶（macOS 的原生标题栏图钉）。
+  /// Windows 的置顶是原生图钉（caption_pin.cpp，由系统标题栏管理），原生端
+  /// 自己负责，这里不掺和。用 defaultTargetPlatform 以便测试覆盖。
+  bool get _isMacOSPlatform => defaultTargetPlatform == TargetPlatform.macOS;
+
+  /// 退页兜底：让原生把 macOS 标题栏图钉复位，避免退出播放页后窗口永久悬浮。
+  /// dispose 里 fire-and-forget，吞异常只打日志；非 macOS 平台没有该通道实现，
+  /// 调用会被 MissingPluginException 接住，直接不发。
+  void _resetWindowPin() {
+    if (!_isMacOSPlatform) return;
+    unawaited(
+      _windowPinChannel.invokeMethod<void>('unpin').catchError(
+        (Object error) => debugPrint('window pin unpin error: $error'),
+      ),
+    );
+  }
+
   Future<void> _toggleMiniPlayer() async {
     if (_windowBusy) return;
     _windowBusy = true;
@@ -2246,6 +2271,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       // 兜底：全屏链路里 window_manager 会把窗口标成不可 resize，
       // 某些失败路径会残留，表现为标题栏拖不动、边框拉不动。
       await windowManager.setResizable(true);
+      // macOS 的置顶由原生 WindowPinManager 管理，退出全屏后由它自己监听
+      // didExitFullScreenNotification 补回 floating level，Dart 不掺和。
     }
   }
 
@@ -4616,6 +4643,7 @@ class _PlayerTopBar extends StatelessWidget {
               tooltip: downloadTooltip,
               onPressed: downloadDone ? null : onDownload,
             ),
+          // macOS 窗口置顶在原生标题栏图钉（WindowPinManager），顶栏不放入口。
           // 定时关闭：竖屏与宽屏布局都放在顶栏右侧，标题是 Expanded 不会挤溢出。
           SleepTimerEntry(timer: sleepTimer, onTap: onSleepTimer),
           if (showMobileActions) ...<Widget>[
