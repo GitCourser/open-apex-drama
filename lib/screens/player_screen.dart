@@ -5667,6 +5667,12 @@ class _EpisodeSheetState extends State<_EpisodeSheet> {
   /// 季切换请求序号：连点多个季时只认最后一次的结果。
   int _seasonToken = 0;
 
+  /// 分集网格滚动控制器：打开面板时定位到当前集所在行。
+  final ScrollController _gridController = ScrollController();
+
+  /// 是否需要在下一次布局后把网格滚到当前集（首次打开 / 换季拉回数据）。
+  bool _scrollToCurrentPending = false;
+
   @override
   void initState() {
     super.initState();
@@ -5677,6 +5683,13 @@ class _EpisodeSheetState extends State<_EpisodeSheet> {
       _loading = true; // initState 里直接赋值即可，无需 setState
       unawaited(_fetchEpisodes(_seriesId));
     }
+    _scrollToCurrentPending = true;
+  }
+
+  @override
+  void dispose() {
+    _gridController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadSeasons() async {
@@ -5716,6 +5729,8 @@ class _EpisodeSheetState extends State<_EpisodeSheet> {
         _episodes = list;
         _loading = false;
         _error = list.isEmpty ? '该季暂未开播，敬请期待' : null;
+        // 数据到位后布局会变，下一帧再定位当前集。
+        _scrollToCurrentPending = true;
       });
     } on ApiException catch (error) {
       if (!mounted || token != _seasonToken) {
@@ -5726,6 +5741,37 @@ class _EpisodeSheetState extends State<_EpisodeSheet> {
         _error = error.userMessage;
       });
     }
+  }
+
+  /// 当前集号在分集列表里的下标；找不到（未开播等）返回 0，回落到列表顶部。
+  int _indexOfNumber(int number) {
+    for (int i = 0; i < _episodes.length; i++) {
+      if (_episodes[i].number == number) {
+        return i;
+      }
+    }
+    return 0;
+  }
+
+  /// 把网格滚到当前集所在行并尽量居中；面板刚开时视口还没量好， clamp 兜底。
+  void _scrollToCurrent(BuildContext gridContext, int row) {
+    if (!_gridController.hasClients || row < 0) {
+      return;
+    }
+    final RenderBox? grid = gridContext.findRenderObject() as RenderBox?;
+    final double? width = grid?.size.width;
+    if (width == null || width <= 0) {
+      return;
+    }
+    final int columns = width >= 560 ? 10 : (width >= 380 ? 7 : 5);
+    final double cellWidth = (width - 32 - (columns - 1) * 7) / columns;
+    final double cellHeight = cellWidth / 1.6;
+    final double rowPitch = cellHeight + 7;
+    final double viewport = _gridController.position.viewportDimension;
+    final double target = row * rowPitch - (viewport - cellHeight) / 2;
+    _gridController.jumpTo(
+      target.clamp(0.0, _gridController.position.maxScrollExtent),
+    );
   }
 
   @override
@@ -5814,7 +5860,18 @@ class _EpisodeSheetState extends State<_EpisodeSheet> {
         // 中等 7 列、手机 5 列，避免百集面板被巨格撑爆。
         final double width = box.maxWidth;
         final int columns = width >= 560 ? 10 : (width >= 380 ? 7 : 5);
+        // 当前集所在行：打开面板时把网格滚过去，省得百集剧翻半天。
+        final int currentRow = sameSeason && widget.current > 0
+            ? _indexOfNumber(widget.current) ~/ columns
+            : -1;
+        if (_scrollToCurrentPending) {
+          _scrollToCurrentPending = false;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _scrollToCurrent(context, currentRow);
+          });
+        }
         return GridView.builder(
+          controller: _gridController,
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: columns,
