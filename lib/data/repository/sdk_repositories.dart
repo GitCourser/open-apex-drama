@@ -767,13 +767,15 @@ class SdkPlaybackRepository implements PlaybackRepository {
   ];
 
   /// 这些错误码属于「服务端一时取不到」，值得重试；其余（内容下架、
-  /// 需要登录等）重试也不会变好。
+  /// 需要登录等）重试也不会变好。SIGNER_UNAVAILABLE 多为客户端到签名
+  /// 服务的瞬时网络抖动（服务端正常），1 秒后重试往往就成功。
   static bool _retryableResolve(String code) {
     switch (code) {
       case 'ANONYMOUS_LIMITED':
       case 'DEVICE_REJECTED':
       case 'TRANSPORT':
       case 'RATE_LIMITED':
+      case 'SIGNER_UNAVAILABLE':
         return true;
       default:
         return false;

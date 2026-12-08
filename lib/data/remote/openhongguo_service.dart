@@ -159,7 +159,11 @@ class OpenhongguoService {
       return ApiException(
         code: error.code.wire,
         message: error.message,
-        retryable: error.retryable,
+        // 签名不可用通常是瞬时网络抖动，resolve 层会退避重试（见
+        // SdkPlaybackRepository._retryableResolve），诊断日志如实标注。
+        retryable: error.code == ErrorCode.signerUnavailable
+            ? true
+            : error.retryable,
         retryAfterMs: error.retryAfterMs,
       );
     }
