@@ -348,13 +348,45 @@ jobs:
 
       - name: Resolve version from tag
         id: v
-        run: echo "name=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+        run: |
+          # workflow_dispatch 手动触发时 GITHUB_REF_NAME 不是 tag，版本解析
+          # 会产出垃圾值；发布只认 vx.y.z 形式，否则直接失败。
+          if ! [[ "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::发布只支持 vx.y.z tag 触发，当前为 ${GITHUB_REF_NAME}"
+            exit 1
+          fi
+          echo "name=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
 
+      # updates.json 顶层有该版本条目 → 正式发布（notes 取条目）；
+      # 没有条目 → 预发布发布：优先取 prerelease.<版本> 子对象的手写摘要，
+      # 没有则靠 --generate-notes 自动生成 commit changelog。prerelease
+      # 子对象不会被 UpdateManifest.latest 当成稳定版本（非纯数字 key
+      # 被跳过），顶层直写预发布版本号是禁止的。
+      # 顶层条目存在且 notes 非空 → 正式发布；否则预发布发布。
+      - name: Decide publish mode
+        id: mode
+        run: |
+          ver="${{ steps.v.outputs.name }}"
+          mode="prerelease"
+          python3 - "$ver" <<'PY' && mode="stable"
+          import json, sys
+          ver = sys.argv[1]
+          with open('updates.json', encoding='utf-8') as f:
+              data = json.load(f)
+          entry = data.get(ver)
+          sys.exit(0 if isinstance(entry, dict) and str(entry.get('notes', '')).strip() else 1)
+          PY
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "发布模式：$mode"
+
+      # NOTES.md：正式版取顶层条目 notes；预发布优先取 prerelease.<版本>
+      # 子对象的手写摘要，没有则输出预发布说明头（正文 changelog 由
+      # --generate-notes 追加在本内容之前——gh 会把 notes-file 前置）。
       - name: Extract release notes from updates.json
         run: |
           ver="${{ steps.v.outputs.name }}"
@@ -363,9 +395,20 @@ jobs:
           ver = sys.argv[1]
           with open('updates.json', encoding='utf-8') as f:
               data = json.load(f)
-          if ver not in data:
-              sys.exit(f"updates.json 里没有 {ver} 的条目，请先补充更新说明")
-          print(data[ver]['notes'].strip())
+          entry = data.get(ver)
+          if isinstance(entry, dict) and str(entry.get('notes', '')).strip():
+              print(str(entry['notes']).strip())
+          elif isinstance(data.get('prerelease'), dict):
+              pre = data['prerelease'].get(ver)
+              if isinstance(pre, dict) and str(pre.get('notes', '')).strip():
+                  print(str(pre['notes']).strip())
+          else:
+              # 预发布且无手写摘要：走 --generate-notes，这里只输出
+              # 预发布说明头。
+              print('## 预发布版本')
+              print()
+              print('这是预发布版本，包含最新改动，可能存在未发现的问题；')
+              print('欢迎试用并反馈。正式版说明以本页后续更新为准。')
           PY
           echo "--- NOTES.md ---"
           cat NOTES.md
@@ -432,14 +475,46 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ver="${{ steps.v.outputs.name }}"
-          gh release create "v$ver" \
-            --title "ApexDrama v$ver" \
-            --notes-file NOTES.md \
-            --verify-tag \
-            dist/ApexDrama-v$ver-arm64-v8a.apk \
-            dist/ApexDrama-v$ver-armeabi-v7a.apk \
-            dist/ApexDrama-$ver-windows-x64-setup.exe \
-            dist/ApexDrama-$ver-windows-x64.zip \
-            dist/ApexDrama-$ver-macos-universal.zip \
-            dist/ApexDrama-$ver-linux-x64.tar.gz \
+          mode="${{ steps.mode.outputs.mode }}"
+          assets=(
+            dist/ApexDrama-v$ver-arm64-v8a.apk
+            dist/ApexDrama-v$ver-armeabi-v7a.apk
+            dist/ApexDrama-$ver-windows-x64-setup.exe
+            dist/ApexDrama-$ver-windows-x64.zip
+            dist/ApexDrama-$ver-macos-universal.zip
+            dist/ApexDrama-$ver-linux-x64.tar.gz
             dist/ApexDrama-${ver}_ios_unsigned.ipa
+          )
+          # 幂等：Release 已存在（失败后重跑、tag 重推）时改用 edit +
+          # 重传资产，不再让 create 报错整段失败。
+          if gh release view "v$ver" >/dev/null 2>&1; then
+            if [ "$mode" = "stable" ]; then
+              gh release edit "v$ver" \
+                --title "ApexDrama v$ver" \
+                --latest \
+                --notes-file NOTES.md \
+                "${assets[@]}"
+            else
+              gh release edit "v$ver" \
+                --title "ApexDrama v$ver" \
+                --prerelease \
+                --notes-file NOTES.md \
+                "${assets[@]}"
+            fi
+          elif [ "$mode" = "stable" ]; then
+            gh release create "v$ver" \
+              --title "ApexDrama v$ver" \
+              --notes-file NOTES.md \
+              --verify-tag \
+              "${assets[@]}"
+          else
+            # 预发布：--generate-notes 在 NOTES.md 内容之前追加自动
+            # changelog；GitHub 对 prerelease 不会自动标 latest。
+            gh release create "v$ver" \
+              --title "ApexDrama v$ver" \
+              --notes-file NOTES.md \
+              --generate-notes \
+              --verify-tag \
+              --prerelease \
+              "${assets[@]}"
+          fi
