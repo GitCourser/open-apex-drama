@@ -30,6 +30,7 @@
 		33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC11122044BFA00003C045 /* MainFlutterWindow.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 		D1A0000C2E0000010000A001 /* OpenhongguoPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A0000B2E0000010000A001 /* OpenhongguoPlugin.swift */; };
+		D1A000102E0000010000A001 /* MiniPlayerWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A000112E0000010000A001 /* MiniPlayerWindow.swift */; };
 		D1A0000F2E0000010000A001 /* libopenhongguo.a in Frameworks */ = {isa = PBXBuildFile; fileRef = D1A0000E2E0000010000A001 /* libopenhongguo.a */; };
 		D6262139079EBF2130813528 /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1325A6B22FCE631858A09770 /* Pods_Runner.framework */; };
 /* End PBXBuildFile section */
@@ -92,6 +93,7 @@
 		CE6FE3BBE537A035027AF635 /* Pods-RunnerTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.debug.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.debug.xcconfig"; sourceTree = "<group>"; };
 		D120D9BF495AFB60E44576FF /* Pods-RunnerTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.release.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.release.xcconfig"; sourceTree = "<group>"; };
 		D1A0000B2E0000010000A001 /* OpenhongguoPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenhongguoPlugin.swift; sourceTree = "<group>"; };
+		D1A000112E0000010000A001 /* MiniPlayerWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniPlayerWindow.swift; sourceTree = "<group>"; };
 		D1A0000D2E0000010000A001 /* OpenhongguoBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = OpenhongguoBridge.h; sourceTree = "<group>"; };
 		D1A0000E2E0000010000A001 /* libopenhongguo.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libopenhongguo.a; sourceTree = "<group>"; };
 		F249867F6B4CF5C06A158CFC /* Pods-Runner.profile.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.profile.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.profile.xcconfig"; sourceTree = "<group>"; };
@@ -188,6 +190,7 @@
 				33CC10F02044A3C60003C045 /* AppDelegate.swift */,
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
 				D1A0000B2E0000010000A001 /* OpenhongguoPlugin.swift */,
+				D1A000112E0000010000A001 /* MiniPlayerWindow.swift */,
 				D1A0000D2E0000010000A001 /* OpenhongguoBridge.h */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
@@ -460,6 +463,7 @@
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
 				D1A0000C2E0000010000A001 /* OpenhongguoPlugin.swift in Sources */,
+				D1A000102E0000010000A001 /* MiniPlayerWindow.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

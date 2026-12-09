@@ -102,8 +102,13 @@ SDK fork 的 Flutter 包没有 macos 平台，所以 **macOS 不走插件**：
 （ad-hoc 签名、清隔离标记）见 `docs/build.md` 的「macOS 分发」一节。
 
 - `windowManager.ensureInitialized()` 对 macOS 同样要调（播放页窗口全屏、置顶用）；
-  小窗通道 `apexduanju/mini_player` 仍只有 Windows 实现，`_isWindowsPlatform`
-  没变，新增的 `_isWindowFullscreenPlatform` 才是「窗口全屏」的判据。
+  小窗通道 `apexduanju/mini_player` 两端都有原生实现：Windows 的
+  `MiniPlayerWindow`（windows/runner/flutter_window.cpp）与 macOS 的
+  `macos/Runner/MiniPlayerWindow.swift`，同一架构——把唯一的 Flutter 视图
+  搬进独立悬浮窗，引擎与播放状态天然共享。macOS 差异：原生全屏是独立
+  Space，进小窗时原生先退全屏再搬视图，退小窗后 Dart 按 `_miniWasFullscreen`
+  经 window_manager 补回全屏（`_isFullscreen` 全程不变）；
+  `_isWindowFullscreenPlatform` 是「窗口全屏」的判据。
 - macOS 置顶是原生标题栏图钉（`macos/Runner/MainFlutterWindow.swift` 的
   `WindowPinManager`，与 Windows 的 `caption_pin.cpp` 同构，Dart 不掌握其状态）：
   窗口被遮挡时 AppKit 会节流渲染导致画面定格、声音停，置顶即可持续播放。
