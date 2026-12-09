@@ -47,6 +47,47 @@ void main() {
     }
   });
 
+  test('clearCache 清掉两通道全部检查缓存，保留通道偏好与镜像测速缓存', () async {
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      'update.checkedAt': 1,
+      'update.version': '1.8.0',
+      'update.notes': 'n',
+      'update.downloadUrl': 'u',
+      'update.publishedAt': 'p',
+      'update.isPrerelease': true,
+      'update.checkedAt.prerelease': 1,
+      'update.version.prerelease': '1.8.3',
+      'update.notes.prerelease': 'np',
+      'update.downloadUrl.prerelease': 'up',
+      'update.publishedAt.prerelease': 'pp',
+      'update.isPrerelease.prerelease': true,
+      'update.channel.v1': 'prerelease',
+      'update.mirrorOrder': <String>['xget'],
+      'update.mirrorProbedAt': 1,
+    });
+    await UpdateService.clearCache();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    for (final String key in <String>[
+      'update.checkedAt',
+      'update.version',
+      'update.notes',
+      'update.downloadUrl',
+      'update.publishedAt',
+      'update.isPrerelease',
+      'update.checkedAt.prerelease',
+      'update.version.prerelease',
+      'update.notes.prerelease',
+      'update.downloadUrl.prerelease',
+      'update.publishedAt.prerelease',
+      'update.isPrerelease.prerelease',
+    ]) {
+      expect(prefs.containsKey(key), isFalse, reason: key);
+    }
+    expect(prefs.getString('update.channel.v1'), 'prerelease');
+    expect(prefs.getStringList('update.mirrorOrder'), <String>['xget']);
+    expect(prefs.getInt('update.mirrorProbedAt'), 1);
+  });
+
   test('API 失败时从 updates.json 兜底并拼出下载地址', () async {
     server.listen((HttpRequest request) {
       if (request.uri.path == '/latest') {

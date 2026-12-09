@@ -49,6 +49,30 @@ class UpdateService {
   static String _cacheKey(String base, UpdateChannel channel) =>
       channel == UpdateChannel.prerelease ? '$base.prerelease' : base;
 
+  /// 全部更新检查缓存键（两通道），是清理逻辑的唯一真相源。
+  static const List<String> _cacheBases = <String>[
+    _cCheckedAt,
+    _cVersion,
+    _cNotes,
+    _cUrl,
+    _cPublishedAt,
+    _cIsPrerelease,
+  ];
+
+  /// 清除两个通道的更新检查缓存（不含通道偏好本身与镜像测速缓存）。
+  /// 切换更新通道时调用，让下一次检查立即按新通道生效，不等 10 分钟窗口。
+  static Future<void> clearCache() async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      for (final String base in _cacheBases) {
+        await prefs.remove(base);
+        await prefs.remove('$base.prerelease');
+      }
+    } catch (_) {
+      // 清不掉只是沿用旧缓存，不阻塞切换。
+    }
+  }
+
   /// 检查最新版本。
   ///
   /// 返回 [UpdateInfo] 表示有新版本可更新；返回 null 表示已是最新
@@ -103,7 +127,10 @@ class UpdateService {
           ? await _checkViaReleasesList(currentVersion, primaryUrl, channel)
           : await _checkViaApi(currentVersion, primaryUrl, channel);
       return info;
-    } on UpdateException {
+    } catch (error) {
+      // 官方 API / 预发布列表失败：统一回落国内镜像清单。
+      // UpdateException 保留原文案（限流等已翻译成人话），其它异常翻成
+      // 通用网络文案；两段过去各写一遍回落，改策略时容易漏掉其中一处。
       final (bool reached, UpdateInfo? info) = await _checkViaManifest(
         currentVersion,
         channel: channel,
@@ -112,15 +139,8 @@ class UpdateService {
       if (reached) {
         return info;
       }
-      rethrow;
-    } catch (_) {
-      final (bool reached, UpdateInfo? info) = await _checkViaManifest(
-        currentVersion,
-        channel: channel,
-        manifestUrls: manifestUrls,
-      );
-      if (reached) {
-        return info;
+      if (error is UpdateException) {
+        rethrow;
       }
       throw const UpdateException('网络异常，请稍后重试');
     }

@@ -40,6 +40,10 @@ if ($null -eq $entry -or [string]::IsNullOrWhiteSpace([string]$entry.notes)) {
 $notesFile = Join-Path $env:TEMP "promote-$Version-notes.md"
 [IO.File]::WriteAllText($notesFile, [string]$entry.notes, (New-Object System.Text.UTF8Encoding($false)))
 
+# gh 必须在本仓库里跑，否则从当前目录的 git remote 找仓库：在别处调用会
+# 操作错仓库，或直接报 "not a git repository"。用 $repoRoot 钉死（与
+# package_windows.ps1 同一手法），不硬编码仓库名，fork 也能用。
+Push-Location $repoRoot
 try {
     # Windows PowerShell 5.1 下，$ErrorActionPreference='Stop' 时原生命令
     # 写 stderr（哪怕 2>$null）也会抛 NativeCommandError 终止脚本。gh 调用
@@ -69,5 +73,6 @@ try {
     }
     Write-Host "v$Version 已转正。预发布用户无感（同版本号已是最新），稳定用户将收到更新提示。"
 } finally {
+    Pop-Location
     Remove-Item $notesFile -ErrorAction SilentlyContinue
 }

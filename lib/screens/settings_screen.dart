@@ -8,7 +8,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app_state/appearance.dart';
 import '../app_state/cast_prefs.dart';
@@ -245,34 +244,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       return;
     }
     await saveUpdateChannel(picked);
-    await _clearUpdateCache();
+    await UpdateService.clearCache();
     if (mounted && _currentVersion.isNotEmpty) {
       await UpdatePrompt.check(
         context,
         currentVersion: _currentVersion,
         silent: true,
       );
-    }
-  }
-
-  /// 清除两个通道的更新检查缓存（10 分钟窗口），让下一次检查立即生效。
-  Future<void> _clearUpdateCache() async {
-    try {
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-      const List<String> bases = <String>[
-        'update.checkedAt',
-        'update.version',
-        'update.notes',
-        'update.downloadUrl',
-        'update.publishedAt',
-        'update.isPrerelease',
-      ];
-      for (final String key in bases) {
-        await prefs.remove(key);
-        await prefs.remove('$key.prerelease');
-      }
-    } catch (_) {
-      // 清不掉只是沿用旧缓存，不阻塞切换。
     }
   }
 

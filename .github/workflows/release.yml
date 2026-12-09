@@ -414,7 +414,8 @@ jobs:
               if isinstance(entry, dict):
                   print(str(entry.get('notes', '')).strip())
           elif mode == 'pre-manual':
-              pre = (data.get('prerelease') or {}).get(ver)
+              preSection = data.get('prerelease')
+              pre = preSection.get(ver) if isinstance(preSection, dict) else None
               if isinstance(pre, dict):
                   print(str(pre.get('notes', '')).strip())
           else:
