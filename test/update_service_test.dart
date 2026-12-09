@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:apexduanju/app_state/update_channel_prefs.dart';
 import 'package:apexduanju/services/update_manifest.dart';
 import 'package:apexduanju/services/update_service.dart';
 import 'package:flutter/foundation.dart';
@@ -166,6 +167,167 @@ void main() {
       ),
       throwsA(isA<UpdateException>()),
     );
+  });
+
+  group('预发布通道', () {
+    Map<String, dynamic> release(
+      String tag, {
+      bool prerelease = false,
+      String body = 'notes',
+    }) => <String, dynamic>{
+      'tag_name': tag,
+      'prerelease': prerelease,
+      'body': body,
+      'published_at': '2026-12-09T00:00:00Z',
+      'assets': <Map<String, String>>[
+        <String, String>{
+          'name': 'ApexDrama-v${tag.replaceFirst('v', '')}-arm64-v8a.apk',
+          'browser_download_url':
+              'https://example.com/${tag.replaceFirst('v', '')}.apk',
+        },
+      ],
+    };
+
+    test('列表乱序时挑版本号最大的条目并标记 isPrerelease', () async {
+      server.listen((HttpRequest request) {
+        expect(request.uri.path, '/releases');
+        final String body = jsonEncode(<dynamic>[
+          release('v1.8.2'),
+          release('v1.8.3', prerelease: true, body: '## 尝鲜'),
+          release('v1.8.1'),
+        ]);
+        request.response
+          ..statusCode = HttpStatus.ok
+          ..headers.contentType = ContentType.json
+          ..write(body);
+        request.response.close();
+      });
+
+      final UpdateInfo? info = await UpdateService.check(
+        '1.8.0',
+        useCache: false,
+        apiUrl: '$base/latest',
+        releasesUrl: '$base/releases',
+        manifestUrls: <String>['$base/updates.json'],
+        channel: UpdateChannel.prerelease,
+      );
+
+      expect(info, isNotNull);
+      expect(info!.version, '1.8.3');
+      expect(info.isPrerelease, isTrue);
+      expect(info.notes, '## 尝鲜');
+    });
+
+    test('最大版本不比当前新时返回 null', () async {
+      server.listen((HttpRequest request) {
+        final String body = jsonEncode(<dynamic>[release('v1.8.0')]);
+        request.response
+          ..statusCode = HttpStatus.ok
+          ..write(body);
+        request.response.close();
+      });
+
+      final UpdateInfo? info = await UpdateService.check(
+        '1.8.0',
+        useCache: false,
+        apiUrl: '$base/latest',
+        releasesUrl: '$base/releases',
+        manifestUrls: <String>['$base/updates.json'],
+        channel: UpdateChannel.prerelease,
+      );
+      expect(info, isNull);
+    });
+
+    test('列表 API 失败时回落稳定清单路径', () async {
+      server.listen((HttpRequest request) {
+        if (request.uri.path == '/releases') {
+          request.response.statusCode = HttpStatus.internalServerError;
+          request.response.close();
+          return;
+        }
+        final String body = jsonEncode(<String, dynamic>{
+          '1.8.2': <String, dynamic>{'date': '2026-12-06', 'notes': 'stable'},
+        });
+        request.response
+          ..statusCode = HttpStatus.ok
+          ..write(body);
+        request.response.close();
+      });
+
+      final UpdateInfo? info = await UpdateService.check(
+        '1.8.0',
+        useCache: false,
+        apiUrl: '$base/latest',
+        releasesUrl: '$base/releases',
+        manifestUrls: <String>['$base/updates.json'],
+        channel: UpdateChannel.prerelease,
+      );
+
+      expect(info, isNotNull);
+      expect(info!.version, '1.8.2');
+      expect(info.isPrerelease, isFalse);
+    });
+
+    test('预发布通道与稳定通道缓存互不串味', () async {
+      // 预发布通道先查到 1.8.3 写缓存；随后稳定通道同窗口内检查，
+      // 不能命中预发布缓存误报 1.8.3。
+      server.listen((HttpRequest request) {
+        if (request.uri.path == '/releases') {
+          final String body = jsonEncode(<dynamic>[
+            release('v1.8.3', prerelease: true),
+          ]);
+          request.response
+            ..statusCode = HttpStatus.ok
+            ..write(body);
+          request.response.close();
+          return;
+        }
+        request.response.statusCode = HttpStatus.internalServerError;
+        request.response.close();
+      });
+
+      final UpdateInfo? pre = await UpdateService.check(
+        '1.8.0',
+        apiUrl: '$base/latest',
+        releasesUrl: '$base/releases',
+        manifestUrls: <String>['$base/updates.json'],
+        channel: UpdateChannel.prerelease,
+      );
+      expect(pre?.version, '1.8.3');
+
+      await expectLater(
+        UpdateService.check(
+          '1.8.0',
+          apiUrl: '$base/latest',
+          manifestUrls: <String>['$base/updates.json'],
+          channel: UpdateChannel.stable,
+        ),
+        throwsA(isA<UpdateException>()),
+      );
+    });
+
+    test('tag 非纯数字版本的条目不参与挑选', () async {
+      server.listen((HttpRequest request) {
+        final String body = jsonEncode(<dynamic>[
+          release('v1.8.2'),
+          release('nightly-20261209', prerelease: true),
+        ]);
+        request.response
+          ..statusCode = HttpStatus.ok
+          ..write(body);
+        request.response.close();
+      });
+
+      final UpdateInfo? info = await UpdateService.check(
+        '1.8.0',
+        useCache: false,
+        apiUrl: '$base/latest',
+        releasesUrl: '$base/releases',
+        manifestUrls: <String>['$base/updates.json'],
+        channel: UpdateChannel.prerelease,
+      );
+      expect(info?.version, '1.8.2');
+    });
   });
 
   group('macOS 资产筛选', () {
