@@ -243,16 +243,25 @@ class UpdateService {
         }
       }
       if (best == null || bestVersion == null) {
-        return null;
+        // 列表为空或没有可比较条目：抛错让 check() 走稳定清单兜底，
+        // 与「API 不可达时回落清单」保持同一语义。
+        throw const UpdateException('列表中没有可比较的版本');
       }
       final bool newer = UpdateManifest.isNewerVersion(
         bestVersion,
         currentVersion,
       );
+      String downloadUrl = _pickApkUrl(best['assets'] as List<dynamic>?);
+      // 资产没匹配上时 _pickApkUrl 回退 /releases/latest——latest 页
+      // 永远不含预发布包，用户会「点进去下载不到」。预发布场景改回
+      // 该版本自己的 Release 页。
+      if (downloadUrl == _releasePageUrl()) {
+        downloadUrl = 'https://github.com/$_owner/$_repo/releases/tag/v$bestVersion';
+      }
       final UpdateInfo info = UpdateInfo(
         version: bestVersion,
         notes: (best['body'] as String?)?.trim() ?? '',
-        downloadUrl: _pickApkUrl(best['assets'] as List<dynamic>?),
+        downloadUrl: downloadUrl,
         publishedAt: DateTime.tryParse(
           best['published_at'] as String? ?? '',
         ),

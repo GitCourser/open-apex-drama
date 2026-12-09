@@ -41,9 +41,18 @@ $notesFile = Join-Path $env:TEMP "promote-$Version-notes.md"
 [IO.File]::WriteAllText($notesFile, [string]$entry.notes, (New-Object System.Text.UTF8Encoding($false)))
 
 try {
-    $release = gh release view "v$Version" --json isPrerelease,isLatest 2>$null | ConvertFrom-Json
-    if ($null -eq $release) {
+    # Windows PowerShell 5.1 下，$ErrorActionPreference='Stop' 时原生命令
+    # 写 stderr（哪怕 2>$null）也会抛 NativeCommandError 终止脚本。gh 调用
+    # 全部在局部 Continue 里跑，成败只看 $LASTEXITCODE。
+    $ErrorActionPreference = 'Continue'
+    gh release view "v$Version" --json isPrerelease | Out-Null
+    if ($LASTEXITCODE -ne 0) {
         Write-Error "找不到 Release v$Version，请确认已按预发布流程发版"
+        exit 1
+    }
+    $release = gh release view "v$Version" --json isPrerelease | ConvertFrom-Json
+    if ($release.isPrerelease -ne $true) {
+        Write-Error "v$Version 不是预发布版（isPrerelease=false），无需转正；如需覆写正文请直接用 gh release edit"
         exit 1
     }
 

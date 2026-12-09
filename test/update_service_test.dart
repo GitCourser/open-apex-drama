@@ -306,6 +306,60 @@ void main() {
       );
     });
 
+    test('列表为空时回落稳定清单路径', () async {
+      server.listen((HttpRequest request) {
+        if (request.uri.path == '/releases') {
+          request.response
+            ..statusCode = HttpStatus.ok
+            ..write('[]');
+          request.response.close();
+          return;
+        }
+        final String body = jsonEncode(<String, dynamic>{
+          '1.8.2': <String, dynamic>{'date': '2026-12-06', 'notes': 'stable'},
+        });
+        request.response
+          ..statusCode = HttpStatus.ok
+          ..write(body);
+        request.response.close();
+      });
+
+      final UpdateInfo? info = await UpdateService.check(
+        '1.8.0',
+        useCache: false,
+        apiUrl: '$base/latest',
+        releasesUrl: '$base/releases',
+        manifestUrls: <String>['$base/updates.json'],
+        channel: UpdateChannel.prerelease,
+      );
+      expect(info?.version, '1.8.2');
+    });
+
+    test('资产不匹配回退到该预发布版本自己的 Release 页而不是 latest', () async {
+      server.listen((HttpRequest request) {
+        final Map<String, dynamic> entry = release('v1.8.3', prerelease: true);
+        entry['assets'] = <dynamic>[];
+        final String body = jsonEncode(<dynamic>[entry]);
+        request.response
+          ..statusCode = HttpStatus.ok
+          ..write(body);
+        request.response.close();
+      });
+
+      final UpdateInfo? info = await UpdateService.check(
+        '1.8.0',
+        useCache: false,
+        apiUrl: '$base/latest',
+        releasesUrl: '$base/releases',
+        manifestUrls: <String>['$base/updates.json'],
+        channel: UpdateChannel.prerelease,
+      );
+      expect(
+        info?.downloadUrl,
+        'https://github.com/Sxuan-Coder/open-apex-drama/releases/tag/v1.8.3',
+      );
+    });
+
     test('tag 非纯数字版本的条目不参与挑选', () async {
       server.listen((HttpRequest request) {
         final String body = jsonEncode(<dynamic>[
