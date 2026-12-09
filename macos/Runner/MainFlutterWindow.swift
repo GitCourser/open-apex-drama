@@ -19,6 +19,13 @@ class MainFlutterWindow: NSWindow {
       with: flutterViewController.registrar(forPlugin: "WindowPinManager"),
       window: self)
 
+    // macOS 小窗播放：把 Flutter 视图搬进独立悬浮窗，与 Windows 的
+    // MiniPlayerWindow 同构，通道 apexduanju/mini_player。
+    MiniPlayerWindowManager.register(
+      with: flutterViewController.registrar(forPlugin: "MiniPlayerWindowManager"),
+      window: self,
+      controller: flutterViewController)
+
     super.awakeFromNib()
   }
 }

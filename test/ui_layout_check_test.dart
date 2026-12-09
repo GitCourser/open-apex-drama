@@ -932,7 +932,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
-  testWidgets('mini player entry is Windows only', (
+  testWidgets('mini player entry stays hidden on mobile', (
     WidgetTester tester,
   ) async {
     final backend = _MiniPlayerBackend();
@@ -944,7 +944,7 @@ void main() {
       ),
       size: const Size(390, 844),
     );
-    // 尺寸已知也不该出现入口：通道只在 Windows 注册。
+    // 尺寸已知也不该出现入口：小窗通道只在桌面（Windows / macOS）注册。
     backend.setVideoSize(1280, 720);
     await tester.pumpAndSettle();
     // 等下一集预解析的延时任务落地，否则测试结束时会报 pending timer。
@@ -953,6 +953,66 @@ void main() {
     expect(find.byTooltip('打开小窗'), findsNothing);
     expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('mini player entry works on macOS', (
+    WidgetTester tester,
+  ) async {
+    const MethodChannel channel = MethodChannel('apexduanju/mini_player');
+    final List<MethodCall> calls = <MethodCall>[];
+    final backend = _MiniPlayerBackend();
+    final TestDefaultBinaryMessenger messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (MethodCall call) async {
+      calls.add(call);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await pumpScreen(
+      tester,
+      PlayerScreen(
+        drama: mockHero,
+        environment: PlayerEnvironment(platformPlayerFactory: () => backend),
+      ),
+      size: const Size(800, 600),
+    );
+    backend.setVideoSize(1280, 720);
+    await tester.pumpAndSettle();
+    // macOS 与 Windows 共用同一套入口判据与小窗布局，只是原生实现不同。
+    expect(find.byTooltip('打开小窗'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('打开小窗'));
+    await tester.pump();
+    tester.view.physicalSize = const Size(384, 216);
+    await tester.pump();
+    expect(calls.single.method, 'enter');
+    expect(calls.single.arguments, isFalse);
+    expect(find.byTooltip('返回播放窗口'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.dragFrom(const Offset(14, 65), const Offset(40, 10));
+    await tester.pump();
+    expect(calls.last.method, 'drag');
+
+    // 竖屏片源：换向请求原生效到同一通道。
+    backend.setVideoSize(720, 1280);
+    await tester.pump();
+    expect(
+      calls.where((call) => call.method == 'setOrientation').single.arguments,
+      isTrue,
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    // 先把视图恢复到正常尺寸再 pump：exit 的 setState 会以主窗口布局渲染
+    // 一帧，右侧操作栏在 216 高的小窗尺寸里会溢出（Windows 用例靠先等
+    // 控制层自动隐藏避开了这一点）。
+    tester.view.physicalSize = const Size(800, 600);
+    await tester.pump();
+    expect(find.byTooltip('打开小窗'), findsOneWidget);
+    expect(calls.last.method, 'exit');
+    // 开播后会在后台预解析下一集（mock 有 400ms 延迟），收尾把计时器走完，
+    // 否则测试结束时会报「A Timer is still pending」。
+    await tester.pump(const Duration(milliseconds: 500));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('mini player entry failure keeps the entry available', (
     WidgetTester tester,

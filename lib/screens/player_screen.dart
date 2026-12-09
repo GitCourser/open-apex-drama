@@ -305,6 +305,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   double? _miniSeekPreview;
   bool _windowBusy = false;
 
+  /// 全屏中进的小窗（仅 macOS 有此路径）：macOS 的原生全屏是独立 Space，
+  /// 主窗口带全屏没法直接搬视图，原生 enter 里会先退全屏再搬。Dart 的
+  /// [_isFullscreen] 全程不变（对齐 Windows「主窗口全程保持全屏」的表现），
+  /// 退小窗后按这个标记经 window_manager 补回全屏。
+  bool _miniWasFullscreen = false;
+
   /// macOS 窗口置顶：原生标题栏图钉（见 macos/Runner/MainFlutterWindow.swift
   /// 的 WindowPinManager），状态归原生所有，与 Windows 的 caption 图钉一致。
   /// 窗口被遮挡时 AppKit 会节流渲染导致画面定格、声音停，置顶即持续播放。
@@ -2196,7 +2202,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   /// 是否走窗口全屏（无标题栏）而不是「强制横屏 + 沉浸式系统栏」。
   ///
   /// Windows、macOS 和 Linux 通过 window_manager 控制窗口。
-  /// 小窗（[_toggleMiniPlayer]）仍只有 Windows 有原生实现，见
+  /// 小窗（[_toggleMiniPlayer]）在 Windows 与 macOS 都有原生实现，见
   /// `apexduanju/mini_player` 通道。
   bool get _isWindowFullscreenPlatform =>
       _isWindowsPlatform ||
@@ -2207,6 +2213,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   /// Windows 的置顶是原生图钉（caption_pin.cpp，由系统标题栏管理），原生端
   /// 自己负责，这里不掺和。用 defaultTargetPlatform 以便测试覆盖。
   bool get _isMacOSPlatform => defaultTargetPlatform == TargetPlatform.macOS;
+
+  /// 小窗有原生实现的平台：Windows 的二级 Win32 窗口、macOS 的 NSWindow
+  /// 搬移（macos/Runner/MiniPlayerWindow.swift）。通道未注册的平台上
+  /// invoke 会 MissingPluginException，入口必须先按平台收住。
+  bool get _miniPlayerSupported => _isWindowsPlatform || _isMacOSPlatform;
 
   /// 退页兜底：让原生把 macOS 标题栏图钉复位，避免退出播放页后窗口永久悬浮。
   /// dispose 里 fire-and-forget，吞异常只打日志；非 macOS 平台没有该通道实现，
@@ -2227,6 +2238,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     try {
       // 小窗只展示当前一路视频，预加载的下一集先释放。
       if (entering) _disposePreload();
+      // macOS 从全屏进小窗：原生 enter 里先退全屏、等过渡结束再搬视图，
+      // 这里先记住来源态，退小窗后补回全屏（见 [_miniWasFullscreen]）。
+      if (entering && _isMacOSPlatform) {
+        _miniWasFullscreen = _isFullscreen;
+      }
       // 先收起完整控制栏，避免缩窗时短暂溢出；恢复时等窗口放大再显示。
       if (entering) setState(() => _miniPlayer = true);
       await _miniPlayerChannel.invokeMethod<void>(
@@ -2238,8 +2254,22 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           _miniPlayer = false;
           _miniSeekPreview = null;
         });
+        // 补回全屏：Windows 的主窗口全程保持全屏无需此步；macOS 的原生
+        // 全屏在进小窗时退掉了，这里走与 F 键进全屏完全相同的链路。失败
+        // 只落回窗口态（[_applyWindowsFullscreen] 内部会把标题栏恢复好），
+        // [_isFullscreen] 跟着归位，不显示假全屏态。
+        if (_miniWasFullscreen && _isMacOSPlatform) {
+          _miniWasFullscreen = false;
+          try {
+            await _applyWindowsFullscreen(true);
+          } catch (error) {
+            debugPrint('mini player fullscreen restore error: $error');
+            if (mounted) setState(() => _isFullscreen = false);
+          }
+        }
       }
     } catch (error) {
+      _miniWasFullscreen = false;
       if (entering && mounted) setState(() => _miniPlayer = false);
       debugPrint('mini player error: $error');
     } finally {
@@ -3746,7 +3776,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     // 移动端（竖屏 / 横屏）上下滑跟手切集；锁定态与小窗不注册。
     final bool swipeToSwitch = _isMobilePlatform && !locked && !_miniPlayer;
     final bool canEnterMiniPlayer =
-        _isWindowsPlatform &&
+        _miniPlayerSupported &&
         !_loading &&
         _error == null &&
         _videoWidth > 0 &&
