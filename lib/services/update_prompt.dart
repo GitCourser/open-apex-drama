@@ -6,6 +6,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../widgets/simple_markdown.dart';
+import '../app_state/update_channel_prefs.dart';
 import 'apk_installer.dart';
 import 'update_downloader.dart';
 import 'update_service.dart';
@@ -32,7 +33,10 @@ class UpdatePrompt {
     UpdateInfo? update;
     String? error;
     try {
-      update = await UpdateService.check(currentVersion);
+      update = await UpdateService.check(
+        currentVersion,
+        channel: updateChannelNotifier.value,
+      );
     } on UpdateException catch (e) {
       error = e.message;
     } catch (_) {
@@ -67,7 +71,11 @@ class UpdatePrompt {
     await showDialog<void>(
       context: context,
       builder: (BuildContext dialogContext) => AlertDialog(
-        title: Text('发现新版本 v${update!.version}'),
+        title: Text(
+          update!.isPrerelease
+              ? '发现新版本 v${update.version}（预发布）'
+              : '发现新版本 v${update.version}',
+        ),
         content: ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 320),
           child: SingleChildScrollView(

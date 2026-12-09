@@ -14,6 +14,7 @@ import '../app_state/cast_prefs.dart';
 import '../app_state/playback_prefs.dart';
 import '../app_state/profile.dart';
 import '../app_state/tv_prefs.dart';
+import '../app_state/update_channel_prefs.dart';
 import '../providers/data_providers.dart';
 import '../providers/sync_providers.dart';
 import '../services/diagnostic_log.dart';
@@ -165,6 +166,92 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           : (_currentVersion.isEmpty ? null : 'v$_currentVersion'),
       onTap: _checkingUpdate ? null : _checkUpdate,
     );
+  }
+
+  /// 更新通道入口：稳定 / 预发布，点开弹层切换。
+  Widget _updateChannelTile() {
+    return SettingTile(
+      icon: Icons.alt_route_rounded,
+      title: '更新通道',
+      value: null,
+      trailing: ValueListenableBuilder<UpdateChannel>(
+        valueListenable: updateChannelNotifier,
+        builder: (BuildContext context, UpdateChannel channel, _) => Text(
+          channel.label,
+          style: TextStyle(
+            fontSize: 14,
+            color: context.colors.textSecondary,
+          ),
+        ),
+      ),
+      onTap: _pickUpdateChannel,
+    );
+  }
+
+  /// 弹层选择更新通道；切换后清除两个通道的检查缓存并重查一次，
+  /// 避免 10 分钟缓存窗口里沿用旧通道的结果。
+  Future<void> _pickUpdateChannel() async {
+    final UpdateChannel? picked = await showModalBottomSheet<UpdateChannel>(
+      context: context,
+      backgroundColor: context.colors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (BuildContext sheetContext) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.only(left: 4, bottom: 4),
+                child: Text(
+                  '更新通道',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: context.colors.textPrimary,
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(left: 4, bottom: 12),
+                child: Text(
+                  '预发布更新更及时，稳定更稳定',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: context.colors.textSecondary,
+                  ),
+                ),
+              ),
+              for (final UpdateChannel channel in UpdateChannel.values)
+                ListTile(
+                  title: Text(channel.label),
+                  subtitle: Text(channel.description),
+                  trailing: channel == updateChannelNotifier.value
+                      ? Icon(Icons.check_rounded, color: context.colors.brand)
+                      : null,
+                  onTap: () => Navigator.of(sheetContext).pop(channel),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null || picked == updateChannelNotifier.value) {
+      return;
+    }
+    await saveUpdateChannel(picked);
+    await UpdateService.clearCache();
+    if (mounted && _currentVersion.isNotEmpty) {
+      await UpdatePrompt.check(
+        context,
+        currentVersion: _currentVersion,
+        silent: true,
+      );
+    }
   }
 
   String? _syncSummary(WebDavSyncState? state) {
@@ -479,7 +566,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             );
                           },
                         ),
-                      if (UpdateService.isSupported) _updateTile(),
+                      if (UpdateService.isSupported) ...[_updateTile(), _updateChannelTile()],
                       SettingTile(
                         icon: Icons.lock_outline_rounded,
                         title: '隐私设置',
@@ -807,7 +894,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _ => <Widget>[
         SettingsGroup(
           children: <Widget>[
-            if (UpdateService.isSupported) _updateTile(),
+            if (UpdateService.isSupported) ...[_updateTile(), _updateChannelTile()],
             SettingTile(
               icon: Icons.info_outline_rounded,
               title: '关于我们',

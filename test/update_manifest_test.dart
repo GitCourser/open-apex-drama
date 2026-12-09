@@ -39,6 +39,29 @@ void main() {
       );
     });
 
+    test('prerelease 子对象不参与稳定清单挑选', () {
+      final UpdateManifestEntry? entry = UpdateManifest.latest(
+        <String, dynamic>{
+          '1.7.0': <String, dynamic>{'notes': 'stable'},
+          'prerelease': <String, dynamic>{
+            '1.8.1': <String, dynamic>{'notes': 'pre'},
+          },
+        },
+      );
+      expect(entry?.version, '1.7.0');
+    });
+
+    test('只有 prerelease 子对象的清单返回 null', () {
+      expect(
+        UpdateManifest.latest(<String, dynamic>{
+          'prerelease': <String, dynamic>{
+            '1.8.1': <String, dynamic>{'notes': 'pre'},
+          },
+        }),
+        isNull,
+      );
+    });
+
     test('downloads 映射按平台读取', () {
       final UpdateManifestEntry? entry = UpdateManifest.latest(
         <String, dynamic>{
