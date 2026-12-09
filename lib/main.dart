@@ -18,6 +18,7 @@ import 'app_state/privacy_prefs.dart';
 import 'app_state/profile.dart';
 import 'app_state/search_history.dart';
 import 'app_state/tv_prefs.dart';
+import 'app_state/update_channel_prefs.dart';
 import 'dev/perf_probe.dart';
 import 'providers/data_providers.dart';
 import 'services/device_profile.dart';
@@ -83,6 +84,7 @@ Future<void> main() async {
   await loadCastPrefs();
   await loadDownloadPrefs();
   await loadTvPrefs();
+  await loadUpdateChannel();
   // 先把磁盘里的运行时配置应用上（很快），保证 SDK 客户端创建时已经知道
   // 签名服务地址；网络刷新放到 runApp 之后，不阻塞启动。
   // Linux 自本版起有原生桥（见 [_linuxSdkBridge]），只有裁剪构建才回退演示数据。
